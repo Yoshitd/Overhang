@@ -56,6 +56,26 @@ export const JXA = {
   }
   return '';
 }`,
+  /**
+   * What is playing, in whatever app: one JSON object, or null. It asks MediaRemote, which Control Centre uses too. That is private to Apple, so a new macOS may be without it: then this fails.
+   * It only reads. Nothing here starts, stops or skips.
+   */
+  playing: `function run() {
+  ObjC.import('Foundation');
+  var R = $.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework/').load && $.NSClassFromString('MRNowPlayingRequest');
+  if (!R || R.isNil()) throw new Error('no MediaRemote');
+  var item = R.localNowPlayingItem, path = R.localNowPlayingPlayerPath;
+  if (item.isNil()) return 'null';
+  function get(name) { return item.nowPlayingInfo.objectForKey('kMRMediaRemoteNowPlayingInfo' + name); }
+  function str(x) { return !x || x.isNil() ? '' : String(ObjC.unwrap(x)); }
+  function num(x) { return x.isNil() ? null : Number(ObjC.unwrap(x)); }
+  var at = get('Timestamp');
+  return JSON.stringify({
+    app: path.isNil() ? '' : str(path.client.displayName), title: str(get('Title')), artist: str(get('Artist')),
+    seconds: num(get('ElapsedTime')), length: num(get('Duration')), rate: num(get('PlaybackRate')),
+    playing: !!R.localIsPlaying, at: at.isNil() ? null : Number(at.timeIntervalSince1970) * 1000
+  });
+}`,
   /** Today's events, one JSON array of {title, start, end, allDay}. Asks Calendar, which macOS lets the person refuse. */
   events: `function run() {
   var from = new Date(); from.setHours(0, 0, 0, 0);

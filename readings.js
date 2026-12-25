@@ -11,6 +11,23 @@ export function parseCpu(out) {
   const idle = num([...out.matchAll(/CPU usage:.*?([\d.,]+)%\s*idle/g)].at(-1)?.[1]);
   return idle === null ? null : Math.min(100, Math.max(0, Math.round(100 - idle)));
 }
+/** What a program is called by a person: the outermost app it is part of, or else its file. Web pages in Safari and Mail run as programs of their own, which do not say whose they are. */
+const called = (path) => (/^com\.apple\.WebKit\b/.test(path.split('/').pop()) ? 'Web pages' : /(?:^|\/)([^/]+)\.app\//i.exec(path)?.[1] ?? path.split('/').pop().replace(/^-/, '')); // "-zsh": a login shell
+/**
+ * What keeps the Mac busiest: {name, percent}, of the whole Mac, or null under 2%. From the last sample of `top -stats pid,cpu`, with the names of `ps -Awwo pid=,comm=`.
+ * An app counts with all its helpers. top counts 100 for each core, and itself, which only runs because we ask.
+ */
+export function parseBusiest(top, ps, cores) {
+  const paths = new Map([...ps.matchAll(/^\s*(\d+)\s+(\S.*?)\s*$/gm)].map((m) => [m[1], m[2]])), all = new Map(), from = top.lastIndexOf('%CPU');
+  if (!paths.size || from < 0 || !cores) return null;
+  for (const [, pid, cpu] of top.slice(from).matchAll(/^\s*(\d+)\s+([\d.,]+)\s*$/gm)) {
+    const name = pid === '0' ? 'macOS' : called(paths.get(pid) ?? ''), key = name.toLowerCase(), one = all.get(key) ?? { name, cpu: 0 };
+    if (!name || key === 'top') continue; // one that started after ps looked has no name
+    one.cpu += num(cpu); if (name < one.name) one.name = name; all.set(key, one); // of "claude" and "Claude" the capital one is the app
+  }
+  const most = [...all.values()].sort((a, b) => b.cpu - a.cpu)[0], percent = most ? most.cpu / cores : 0;
+  return percent >= 2 ? { name: most.name, percent: Math.min(100, Math.round(percent)) } : null;
+}
 /** Memory in use, in percent, from `memory_pressure -Q`. */
 export function parsePressure(out) {
   const free = num(/free percentage:\s*([\d.,]+)%/.exec(out)?.[1]);
@@ -50,6 +67,35 @@ export function parseNet(out) {
 export function rate(before, after) {
   const s = before && after ? (after.at - before.at) / 1000 : 0;
   return s > 0.5 && after.down >= before.down && after.up >= before.up ? { down: (after.down - before.down) / s, up: (after.up - before.up) / s } : null;
+}
+
+// ---------- what is playing
+
+/**
+ * @typedef {{app:string, title:string, artist:string, seconds:number|null, length:number|null, rate:number, playing:boolean, at:number}} Playing
+ * at: the moment when it was at `seconds`. rate: 1.5 for one and a half times as fast. length: null for a live stream, and where a browser does not say.
+ */
+/** @returns {Playing|null} from JXA.playing; null when nothing plays. */
+export function parsePlaying(text, now) {
+  let x; try { x = JSON.parse(text); } catch { return null; }
+  const word = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 300) : ''), sane = (v) => (Number.isFinite(v) && v >= 0 && v < 360_000 ? v : null), title = word(x?.title), app = word(x?.app);
+  if (!title && !app) return null;
+  const length = sane(x.length) || null, seconds = sane(x.seconds), playing = x.playing === true && x.rate !== 0; // some live streams give an absurd number instead of none
+  return { app, title: title || 'Untitled', artist: word(x.artist), seconds: length && seconds !== null ? Math.min(seconds, length) : seconds, length, rate: playing && x.rate > 0 ? x.rate : 1, playing, at: Number.isFinite(x.at) && x.at <= now ? x.at : now };
+}
+/** Where it is now, in seconds, or null when nobody says. */
+export const position = (x, now) => (x.seconds === null ? null : Math.min(x.seconds + (x.playing ? (now - x.at) / 1000 * x.rate : 0), x.length ?? Infinity));
+/** Since when it is paused, or null while it plays. before: the Playing we read last, with its own `paused`. Some players give no new time when they pause: then it is when we first saw it. */
+export const pausedAt = (x, before, now) => (x.playing ? null : before && !before.playing && before.title === x.title ? before.paused : before?.playing && x.at <= before.at ? now : x.at);
+
+// ---------- projects
+
+/** Whether the Git settings of a project can make Git start a program when it only looks at the files, or hide such settings in another file. Git LFS is well known and may stay, because the look goes without it. */
+export const startsPrograms = (config) => /\[\s*(filter|include)|worktreeconfig/i.test(config.replaceAll('[filter "lfs"]', ''));
+/** {changes, ahead}: files that are not committed, and commits that are not pushed, from `git status --porcelain=v2 --branch`. A branch that was never pushed anywhere has nothing to compare with: 0. */
+export function parseStatus(out) {
+  if (!/^# branch\.oid /m.test(out)) return null;
+  return { changes: out.match(/^[12u?] /gm)?.length ?? 0, ahead: +(/^# branch\.ab \+(\d+) -\d+$/m.exec(out)?.[1] ?? 0) };
 }
 
 // ---------- servers
@@ -147,3 +193,7 @@ export function countdown(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(s / 3600), pad = (n) => String(n).padStart(2, '0');
   return h ? `${h}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}` : `${Math.floor(s / 60)}:${pad(s % 60)}`;
 }
+/** Seconds that have played, to '1:20' or '1:02:05'. short: at most six characters, '1h 02'. */
+export const clock = (s, short) => (short && s >= 3600 ? `${Math.floor(s / 3600)}h ${String(Math.floor(s / 60) % 60).padStart(2, '0')}` : countdown(Math.floor(s) * 1000));
+/** What a clock that counts up by itself says now, from the data of its node. since: when second 0 was, in ms. length: where it stops, in seconds. rate: how fast it runs. short: see above. */
+export const played = ({ since, length = Infinity, rate = 1, short }, now) => clock(Math.max(0, Math.min((now - since) / 1000 * rate, length)), short !== undefined);

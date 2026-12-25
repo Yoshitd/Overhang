@@ -6,6 +6,7 @@
  * @typedef {{name:string, lat:number, lon:number}} City
  * @typedef {{id:string, kind:'web', url:string}|{id:string, kind:'ssh', host:string}} Server
  * @typedef {{rest:'glance'|'hidden', shortcut:string, sound:boolean, calendar:boolean, city:City|null, servers:Server[], places:Place[], panelKeys:Object<string, string>, recent:string[]}} Settings   panelKeys: panel id to the keys that show or hide it, only for panels that have some
+ * @typedef {string} Folder                                             '~', '~/…' or '/…', where Git projects are looked for. Settings also has folders:Folder[]
  * @typedef {{id:string, name:string, minutes:number, end:number, rung:boolean}} Timer     end: ms since 1970, so a reload changes nothing
  * @typedef {{id:string, name:string, phrases:string[], steps:Step[]}} Routine
  * @typedef {{id:string, type:string, must:boolean} & Object<string, string|number|boolean>} Step   fields by type: see steps.js. must: a failure ends the routine
@@ -14,8 +15,9 @@
 import { LONGEST, STEPS } from './steps.js';
 
 export const SLOTS = ['tl', 'tc', 'tr', 'ml', 'mc', 'mr', 'bl', 'bc', 'br'];
-export const PLACES = [['now', 'tl'], ['timers', 'tl'], ['weather', 'bl'], ['mac', 'tr'], ['servers', 'tr'], ['cards', 'br']].map(([id, slot]) => ({ id, slot, on: true }));
+export const PLACES = [['now', 'tl'], ['timers', 'tl'], ['playing', 'bl'], ['work', 'bl'], ['weather', 'bl'], ['mac', 'tr'], ['servers', 'tr'], ['cards', 'br']].map(([id, slot]) => ({ id, slot, on: true }));
 export const MOST_SERVERS = 20;
+export const MOST_FOLDERS = 10;
 export const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => (b % 36).toString(36)).join('');
 
 const list = (x) => (Array.isArray(x) ? x : []);
@@ -36,6 +38,14 @@ export function parseServer(x) {
   if (url) return { id: idOf(s), kind: 'web', url };
   return s.kind === 'ssh' && goodHost(s.host) ? { id: idOf(s), kind: 'ssh', host: s.host } : null;
 }
+/** A folder as it is kept, or null. home: with it, a folder inside the home folder starts with '~', so that it is there only once. */
+export function parseFolder(x, home = '') {
+  const t = typeof x === 'string' && x.length <= 1000 ? x.trim() : ''; if (!/^(~(\/|$)|\/)/.test(t) || /\p{Cc}/u.test(t)) return null;
+  const parts = t.split('/').filter((p) => p && p !== '.'); if (!parts.length || parts.includes('..')) return null;
+  const path = parts[0] === '~' && t[0] === '~' ? parts.join('/') : `/${parts.join('/')}`;
+  return home && `${path}/`.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+export const sameFolder = (a, b) => a.toLowerCase() === b.toLowerCase(); // as a Mac's disk sees it
 export function parseCity(x) {
   const c = obj(x);
   return text(c.name) && typeof c.lat === 'number' && typeof c.lon === 'number' && Math.abs(c.lat) <= 90 && Math.abs(c.lon) <= 180 ? { name: text(c.name), lat: c.lat, lon: c.lon } : null;
@@ -60,6 +70,7 @@ export function parseSettings(x) {
     rest: s.rest === 'hidden' ? 'hidden' : 'glance', shortcut, panelKeys: parsePanelKeys(s.panelKeys, shortcut),
     sound: s.sound !== false, calendar: s.calendar === true, city: parseCity(s.city),
     servers: list(s.servers).map(parseServer).filter(Boolean).slice(0, MOST_SERVERS), places: parsePlaces(s.places),
+    folders: list(s.folders).map((f) => parseFolder(f)).filter((f, i, all) => f && all.findIndex((g) => g && sameFolder(f, g)) === i).slice(0, MOST_FOLDERS),
     recent: list(s.recent).filter((r) => typeof r === 'string').slice(0, 30),
   };
 }

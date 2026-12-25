@@ -1,15 +1,17 @@
-// The only code that touches the window. Its rule: a screen sized window lets clicks through unless the person asked for it,
+// The only code that touches the window. Its rule: a screen sized window lets clicks through unless the person asked for it, one that takes clicks because the pointer is there is only as wide as the cards,
 // and whatever goes wrong ends with clicks going through. Letting go never waits for anything.
 
 const SETUP = { width: 660, height: 640 };
+/** How wide the window is while the cards are out: the strip, a card and the room around it. app.css knows the same number. */
+const COLUMN = 400;
 const area = (r) => (r && [r.x, r.y, r.width, r.height].every(Number.isFinite) && r.width > 0 && r.height > 0 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null);
 const same = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 const holds = (r, p) => p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height;
 
-/** The display the pointer is on, as {bounds, work}; the given spare area when macOS lists none. */
-export function pickDisplay(list, point, spare) {
+/** The display that home, a corner of one, belongs to, or else the one the pointer is on, as {bounds, work}; the given spare area when macOS lists none. */
+export function pickDisplay(list, point, spare, home = null) {
   const all = (Array.isArray(list) ? list : []).map((d) => ({ bounds: area(d?.bounds), work: area(d?.workArea) ?? area(d?.bounds) })).filter((d) => d.bounds);
-  return all.find((d) => point && holds(d.bounds, point)) ?? all[0] ?? { bounds: spare, work: spare };
+  return [home, point].map((p) => p && all.find((d) => holds(d.bounds, p))).find(Boolean) ?? all[0] ?? { bounds: spare, work: spare };
 }
 /** How far the menu bar and the Dock reach into the window, so that panels stay clear of them. */
 export function insets(work, win) {
@@ -21,6 +23,9 @@ export function middle(work) {
   const width = Math.min(SETUP.width, work.width - 40), height = Math.min(SETUP.height, work.height - 40);
   return { x: Math.round(work.x + (work.width - width) / 2), y: Math.round(work.y + (work.height - height) / 2), width, height };
 }
+/** The left edge of a screen, from the menu bar down to the Dock. */
+export const column = (work) => ({ x: work.x, y: work.y, width: Math.min(COLUMN, work.width), height: work.height });
+const PLACE = { small: (d) => middle(d.work), screen: (d) => d.bounds, column: (d) => column(d.work) };
 
 const within = (promise, ms) => new Promise((ok, no) => {
   const t = setTimeout(() => no(new Error('The window did not answer.')), ms);
@@ -30,13 +35,13 @@ const within = (promise, ms) => new Promise((ok, no) => {
 /**
  * @param win     desktop.window     @param screens  desktop.screen
  * @param spare   () => area of the screen as the page knows it
- * @param hasFocus () => boolean     @param onFit    (insets) => void
+ * @param hasFocus () => boolean     @param onFit    (insets, bounds, shape) => void   where the window is now. Only the whole screen has insets
  * @param onFault (error) => void    something failed; clicks already pass through
  * @param onLost  () => void         the window holds the screen without having the keyboard
  */
 export function createHold({ win, screens, spare, hasFocus, onFit = () => {}, onFault, onLost, patience = 1500, beat = 300 }) {
-  let turn = 0, want = { shown: true, cover: false, grab: false }, at = null, covering = false, shown = false, watching = null, without = 0;
-  let under = 0, mixed = false, rounds = 0, answered = 0;
+  let turn = 0, want = { shown: true, shape: 'small', grab: false }, at = null, shape = 'small', home = null, stay = false, shown = false, watching = null, without = 0; // home: the display it is on. stay: this change keeps it there, wherever the pointer is
+  let under = 0, mixed = false, rounds = 0, answered = 0, up = false; // up: the last that macOS said about it was that it shows
 
   /**
    * Every change to the window goes through here. macOS may answer late and out of order, and nothing can be asked back except the size.
@@ -49,6 +54,8 @@ export function createHold({ win, screens, spare, hasFocus, onFit = () => {}, on
     let over = false; const extra = !!args[1], p = (async () => win[name](...args))();
     if (name === 'getBounds') return within(p, patience);
     if (under++) mixed = true;
+    if (name === 'hide') up = false;
+    p.then(() => { if (name === 'show' || name === 'hide') up = name === 'show'; }, () => {});
     const end = () => { if (over) mixed = true; else { over = true; under--; } if (mixed) again(0); };
     p.then(end, end);
     try { await within(p, patience * (1 + rounds)); if (name === 'setIgnoreMouseEvents' && !extra) answered++; }
@@ -85,23 +92,23 @@ export function createHold({ win, screens, spare, hasFocus, onFit = () => {}, on
 
   async function look() {
     const [point, list] = await Promise.all([within(screens.getCursorScreenPoint(), patience).catch(() => null), within(screens.getAllDisplays(), patience).catch(() => [])]);
-    return pickDisplay(list, point, spare());
+    return pickDisplay(list, point, spare(), stay ? home?.bounds : null);
   }
   /** Only ever called while clicks pass through, or for the small setup window. */
-  async function fit(cover) {
-    const { bounds, work } = await look(), next = cover ? bounds : middle(work);
-    if (!same(at, next)) { await call('setBounds', next); at = next; }
-    covering = cover;
+  async function fit(to, late) {
+    const display = await look(), next = PLACE[to](display);
+    if (!same(at, next)) { if (stay) at = null; await call('setBounds', next); at = next; } // null: until macOS answers it may have either size, and the way back must not trust the old one
+    shape = to; home = display;
     const real = area(await call('getBounds').catch(() => null)) ?? next;
-    onFit(cover ? insets(work, real) : { top: 0, left: 0, right: 0, bottom: 0 });
+    if (!late()) onFit(to === 'screen' ? insets(display.work, real) : { top: 0, left: 0, right: 0, bottom: 0 }, real, to);
   }
 
   /** Brings the window to what the state needs. The latest call wins. */
-  function apply(next) { rounds = 0; return place(next); }
+  function apply(next) { rounds = 0; stay = next.shape === 'column' || want.shape === 'column' && !next.grab; return place(next); }
   async function place(next) {
     const mine = ++turn, late = () => mine !== turn;
     want = next;
-    if (next.grab && next.cover) watch(); else unwatch();
+    if (next.grab && next.shape === 'screen') watch(); else unwatch();
     const passing = letGo(); // before everything else, also on the way to grabbing: the size only changes while clicks pass through
     try {
       if (!(await passing)) {
@@ -111,13 +118,14 @@ export function createHold({ win, screens, spare, hasFocus, onFit = () => {}, on
       }
       if (late()) return;
       if (!next.shown) { shown = false; await call('hide'); return; }
-      const up = shown; if (next.grab && up) await call('show'); // at once: macOS hands over the keyboard only right after the key press
+      const there = shown ||= stay && up; // between the strip and the cards a window that is up is not shown again, also in a repair: the app below keeps the keyboard
+      if (next.grab && there && next.shape !== 'column') await call('show'); // at once: macOS hands over the keyboard only right after the key press
       if (late()) return;
-      if (next.grab || !up || !at || covering !== next.cover) await fit(next.cover);
+      if (next.grab || !there || !at || shape !== next.shape) await fit(next.shape, late);
       if (late()) return;
-      if (!up) { shown = true; await call('show'); }
+      if (!there) { shown = true; await call('show').catch((e) => { shown = false; throw e; }); }
       if (late()) return;
-      if (!next.grab) { if (next.cover) hear(); return; } // last, and nobody waits for it: the window already is all that a glance needs
+      if (!next.grab) { if (next.shape === 'screen') hear(); return; } // last, and nobody waits for it: the window already is all that a glance needs
       await call('setIgnoreMouseEvents', false);
       if (late() && !want.grab) await letGo();
     } catch (e) {
@@ -129,14 +137,14 @@ export function createHold({ win, screens, spare, hasFocus, onFit = () => {}, on
   return {
     apply, letGo,
     /** The page is about to go. The next one starts from nothing, and until it is ready no screen sized window may stand in the way. */
-    leave() { turn++; unwatch(); want = { shown: false, cover: covering, grab: false }; if (covering) for (const p of [win.setIgnoreMouseEvents(true), win.hide()]) p.catch(() => {}); },
-    /** Now and then: the display this window sits on may have been unplugged or resized. */
+    leave() { turn++; unwatch(); want = { shown: false, shape, grab: false }; if (shape !== 'small') for (const p of [win.setIgnoreMouseEvents(true), win.hide()]) p.catch(() => {}); },
+    /** Now and then: the display this window sits on may have been unplugged or resized, or the Dock may have grown under the strip. Or the way back to the strip failed, and it is tried again. */
     async check() {
-      const idle = () => at && want.cover && !want.grab && want.shown;
-      if (!idle()) return;
+      const idle = () => want.shown && !want.grab, whole = () => at && shown && shape === want.shape;
+      if (!idle() || !whole() && under) return;
       const list = await screens.getAllDisplays().catch(() => null);
-      if (!idle() || !Array.isArray(list) || !list.length || list.some((d) => same(area(d?.bounds), at))) return;
-      at = null; await place(want);
+      if (!idle() || whole() && (!Array.isArray(list) || !list.length || list.some((d) => same(area(d?.bounds), at) && same(area(d?.workArea) ?? at, home.work)))) return;
+      at = null; stay = true; await place(want);
     },
   };
 }

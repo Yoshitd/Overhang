@@ -52,7 +52,7 @@ export const step = (state, event) => (RULES[state.at][event.type] ?? ALWAYS[eve
 const WINDOWS = {
   setup: { shown: true, shape: 'small', grab: true },
   hidden: { shown: false, shape: 'screen', grab: false },
-  edge: { shown: true, shape: 'screen', grab: false },
+  edge: { shown: true, shape: 'column', grab: false }, // as wide as when the cards are out, so the pointer that comes and goes never changes its size
   out: { shown: true, shape: 'column', grab: true },
   glance: { shown: true, shape: 'screen', grab: false },
   active: { shown: true, shape: 'screen', grab: true },

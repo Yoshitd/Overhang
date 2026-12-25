@@ -2,15 +2,16 @@
 // and whatever goes wrong ends with clicks going through. Letting go never waits for anything.
 
 const SETUP = { width: 660, height: 640 };
-/** How wide the window is while the cards are out: the strip, a card and the room around it. app.css knows the same number. */
+/** How wide the window is at the edge, with or without the cards: the strip, a card and the room around it. app.css knows the same number. */
 const COLUMN = 400;
 const area = (r) => (r && [r.x, r.y, r.width, r.height].every(Number.isFinite) && r.width > 0 && r.height > 0 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null);
 const same = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 const holds = (r, p) => p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height;
 
+const display = (d) => ({ bounds: area(d?.bounds), work: area(d?.workArea) ?? area(d?.bounds) });
 /** The display that home, a corner of one, belongs to, or else the one the pointer is on, as {bounds, work}; the given spare area when macOS lists none. */
 export function pickDisplay(list, point, spare, home = null) {
-  const all = (Array.isArray(list) ? list : []).map((d) => ({ bounds: area(d?.bounds), work: area(d?.workArea) ?? area(d?.bounds) })).filter((d) => d.bounds);
+  const all = (Array.isArray(list) ? list : []).map(display).filter((d) => d.bounds);
   return [home, point].map((p) => p && all.find((d) => holds(d.bounds, p))).find(Boolean) ?? all[0] ?? { bounds: spare, work: spare };
 }
 /** How far the menu bar and the Dock reach into the window, so that panels stay clear of them. */
@@ -96,15 +97,15 @@ export function createHold({ win, screens, spare, hasFocus, onFit = () => {}, on
   }
   /** Only ever called while clicks pass through, or for the small setup window. */
   async function fit(to, late) {
-    const display = await look(), next = PLACE[to](display);
-    if (!same(at, next)) { if (stay) at = null; await call('setBounds', next); at = next; } // null: until macOS answers it may have either size, and the way back must not trust the old one
-    shape = to; home = display;
+    const on = await look(), next = PLACE[to](on);
+    if (!same(at, next)) { if (stay || shape === 'column') at = null; await call('setBounds', next); at = next; } // null, on the way to or from the edge: until macOS answers it may have either size, and the way back must not trust the old one
+    shape = to; home = on;
     const real = area(await call('getBounds').catch(() => null)) ?? next;
-    if (!late()) onFit(to === 'screen' ? insets(display.work, real) : { top: 0, left: 0, right: 0, bottom: 0 }, real, to);
+    if (!late()) onFit(to === 'screen' ? insets(on.work, real) : { top: 0, left: 0, right: 0, bottom: 0 }, real, to);
   }
 
   /** Brings the window to what the state needs. The latest call wins. */
-  function apply(next) { rounds = 0; stay = next.shape === 'column' || want.shape === 'column' && !next.grab; return place(next); }
+  function apply(next) { rounds = 0; stay = want.shown && (next.shape === 'column' || want.shape === 'column' && !next.grab); return place(next); }
   async function place(next) {
     const mine = ++turn, late = () => mine !== turn;
     want = next;
@@ -125,7 +126,7 @@ export function createHold({ win, screens, spare, hasFocus, onFit = () => {}, on
       if (late()) return;
       if (!there) { shown = true; await call('show').catch((e) => { shown = false; throw e; }); }
       if (late()) return;
-      if (!next.grab) { if (next.shape === 'screen') hear(); return; } // last, and nobody waits for it: the window already is all that a glance needs
+      if (!next.grab) { hear(); return; } // last, and nobody waits for it: the window already is all that a glance needs
       await call('setIgnoreMouseEvents', false);
       if (late() && !want.grab) await letGo();
     } catch (e) {
@@ -143,7 +144,7 @@ export function createHold({ win, screens, spare, hasFocus, onFit = () => {}, on
       const idle = () => want.shown && !want.grab, whole = () => at && shown && shape === want.shape;
       if (!idle() || !whole() && under) return;
       const list = await screens.getAllDisplays().catch(() => null);
-      if (!idle() || whole() && (!Array.isArray(list) || !list.length || list.some((d) => same(area(d?.bounds), at) && same(area(d?.workArea) ?? at, home.work)))) return;
+      if (!idle() || whole() && (!Array.isArray(list) || !list.length || list.map(display).some((d) => d.bounds && same(PLACE[want.shape](d), at) && same(d.work, home.work)))) return;
       at = null; stay = true; await place(want);
     },
   };

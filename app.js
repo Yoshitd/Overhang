@@ -1,0 +1,335 @@
+// Holds the one app object and connects the parts: the layer's state, the window, the panels, the command bar, routines, timers, the menu bar.
+import { SUPPORT, askAccess, copyText, el, installStrip, jsonFile, jxa, openDesk, run, savedTheme, setIcon, setTheme, setupList, toast } from './kit.js';
+import { addPage } from './pages.js';
+import { parseApprovals, parseRoutines, parseSettings, parseTimers } from './data.js';
+import { createHold } from './hold.js';
+import { first, step, windowFor } from './layer.js';
+import { commandBar } from './bar.js';
+import { board } from './board.js';
+import { JXA } from './mac.js';
+import { PANELS, wanted } from './panels.js';
+import { createPoller } from './poller.js';
+import { countdown, duration } from './readings.js';
+import { askSheet, rope, routinesSheet } from './routinesview.js';
+import { createRunner, sleeper } from './runner.js';
+import { pretendDesk, sampleSettings, sampleTimers } from './sample.js';
+import { settingsSheet } from './settingsview.js';
+import { label } from './shortcut.js';
+import { stoppable } from './programs.js';
+import { unapproved } from './steps.js';
+import { alarm, chime, createTimers, running } from './timers.js';
+import { appIcon, iconButton, trayIcon } from './ui.js';
+
+const $ = (id) => document.getElementById(id);
+const WINDOW = { frame: false, transparent: true, alwaysOnTop: true, hasShadow: false, resizable: false, dragHeight: 0, width: 1200, height: 800 };
+const SHEETS = { settings: settingsSheet, routines: routinesSheet, ask: askSheet };
+const NAME = 'Overhang', RECENT = 20;
+
+let hold = null, files = null, sheet = null, wake = null, panicking = false, trayOn = false, trayShown = '', shortcutState = 'off', shortcutUsed = '', given = Promise.resolve(), backs = 0, handing = Promise.resolve();
+const missed = []; // what went wrong while nothing was on the screen and notifications are off
+
+// Armed before anything else exists: whatever breaks from here on, clicks go through to the Mac again.
+function panic(e) {
+  hold?.letGo();
+  console.warn('fault:', e?.stack ?? e);
+  if (panicking) return;
+  panicking = true;
+  try {
+    if (app.live && app.layer.at === 'active') { send({ type: 'fault' }); app.trouble(`Something went wrong, so ${NAME} let go of your screen: ${e?.message ?? e}`); }
+  } finally { panicking = false; }
+}
+addEventListener('error', (e) => { if (!/^ResizeObserver loop/.test(e.message)) panic(e.error ?? e.message); });
+addEventListener('unhandledrejection', (e) => panic(e.reason));
+addEventListener('pagehide', () => hold?.leave());
+
+const app = {
+  desk: null, live: false,        // live: the installed window on a Mac, set up. Otherwise the desk is a pretend one
+  layer: first(), settings: parseSettings(), routines: [], approvals: {}, apps: [], sample: null, ask: null, lastRoutine: null, recording: null, // recording: what the shortcut does while a new one is being chosen
+  timers: createTimers({ onChange: timersChanged, onRing: ring }), poller: null, runner: null,
+  send,
+  time: () => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
+  date: () => new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', ''),
+  reading: (id) => app.poller?.reading(id) ?? { data: null, error: '', at: null },
+  world: () => ({ routines: app.routines, apps: app.apps, timers: running(app.timers.all), running: app.runner?.run?.at === 'running' ? app.runner.run.routine.name : '', recent: app.settings.recent }),
+  set(patch) { app.settings = { ...app.settings, ...patch }; save('settings', app.settings); if (patch.places) panels.arrange(); panels.draw(); },
+  setRoutines(next) { app.routines = next; save('routines', next); bar.draw(); drawTray(); },
+  theme(name) { setTheme(name); see(); },
+  /** A line at the bottom of the screen. It cannot be clicked in a glance, so nothing important hides behind its button. */
+  notice: (text, action) => toast(text, action, action ? 8000 : 5000),
+  /** Something went wrong. With nothing on the screen macOS says it, or else we do at the next opening. */
+  async trouble(text) { if (!app.live || app.layer.at !== 'hidden') app.notice(text); else if (!(await notify(text))) missed.push(text); },
+  copy: (text) => (app.live ? copyText(app.desk, text) : navigator.clipboard.writeText(text)),
+  reopen: () => drawSheet(app.layer.open, true),
+  cancelTimer(id) { const t = app.timers.all.find((x) => x.id === id); app.timers.remove(id); if (t && !t.rung) app.notice(`${t.name || 'Timer'} cancelled.`); },
+  ring: () => chime().then((ok) => { if (!ok && app.live) return run(app.desk, 'afplay', ['/System/Library/Sounds/Glass.aiff']); }).catch((e) => console.warn('sound:', e.message)),
+
+  act(m, typed) {
+    app.settings = { ...app.settings, recent: [m.id, ...app.settings.recent.filter((r) => r !== m.id)].slice(0, RECENT) }; save('settings', app.settings);
+    ACTS[m.act.do](m.act, typed);
+  },
+  approve(need) { app.approvals = { ...app.approvals, ...Object.fromEntries(need.map(({ step: s, text }) => [s.id, text])) }; save('approvals', app.approvals); },
+  /** back: the sheet it was tested from, which then stays open. sure: do not ask; commands without a yes are left out. */
+  async startRoutine(routine, back = null, sure = false) {
+    if (app.runner.run?.at === 'running') { app.trouble(`${app.runner.run.routine.name} is still running. Stop it first.`); return; }
+    if (!routine.steps.length) { app.trouble(`${routine.name} has no steps yet. Add some under Routines.`); return; }
+    const need = sure ? [] : await unapproved(routine, app.approvals, app.desk);
+    if (need.length) { app.ask = { routine, need, back }; if (app.layer.at === 'active' && app.layer.open === 'ask') drawSheet('ask'); else send({ type: 'show', sheet: 'ask' }); return; }
+    if (!back) { if (app.layer.at === 'active') send({ type: 'toggle' }); await given; }
+    const done = await app.runner.start(routine); if (!done) return;
+    if (!app.live && done.at === 'finished') app.notice('This was a rehearsal. In the app on your Mac the steps really happen.');
+    const bad = done.knots.filter((k) => k.state === 'failed');
+    if (bad.length && app.layer.at === 'hidden') app.trouble(`${routine.name}: ${bad.length} of ${done.knots.length} steps failed. ${bad[0].why}`);
+    setTimeout(() => { if (app.runner.run === done) app.runner.clear(); }, back ? 0 : bad.length ? 60_000 : 8000);
+  },
+  stopRoutine: () => app.runner.stop(),
+  clearRun: () => app.runner.clear(),
+
+  shortcutProblem: () => ({ taken: 'Another app uses these keys. Pick different ones.', denied: 'Shortcuts are not allowed yet. Open Permissions below.' }[app.live ? shortcutState : ''] ?? ''),
+  /** Resolves '' or why not. The old keys work until the new ones do. */
+  async changeShortcut(keys) {
+    const old = shortcutUsed;
+    if (app.live && !(await useShortcut(keys))) return shortcutState === 'denied' ? app.shortcutProblem() : `Another app uses ${label(keys)}. ${old ? `${label(old)} still works.` : 'Pick different ones.'}`;
+    app.set({ shortcut: keys }); return '';
+  },
+};
+
+// ---------- the state, the window, the screen. The window always comes first.
+function send(event) {
+  const was = app.layer, now = step(was, event); if (now === was) return;
+  app.layer = now;
+  if (hold && was.at !== now.at) hold.apply(windowFor(now));
+  try { show(event, was, now); } catch (e) { panic(e); } // whoever called may swallow an error, and the screen would stay held
+}
+function show(event, was, now) {
+  if (was.at === 'hidden' && now.at !== 'hidden' && missed.length) app.notice(missed.splice(0).join(' '));
+  see(event.type === 'blur');
+  if (now.open !== was.open) drawSheet(now.open);
+  if (now.at === 'active') { if (!now.open) bar.focus(); else if (was.at !== 'active') focusSheet(); }
+  if (was.at === 'active' && now.at !== 'active' && ['toggle', 'escape', 'outside', 'hide'].includes(event.type)) given = giveBack();
+  if (now.at !== was.at) { drawTray(); tick(); setAlarm(); }
+}
+function see(keepLine = false) {
+  const { at, open } = app.layer, active = at === 'active', body = document.body.dataset;
+  body.at = at; body.open = open ?? '';
+  $('setup').hidden = at !== 'setup'; $('layer').hidden = at === 'setup' || at === 'hidden'; $('boot').hidden = true;
+  layer.inert = !active; $('cols').inert = !!open;
+  if (!active) { app.recording?.(); if (keepLine) bar.pause(); else bar.clear(); }
+  bar.draw();
+  if (at !== 'setup') { panels.draw(); panels.wire(active && !open); }
+}
+/** The keyboard goes back to the app below, which had it before. */
+async function giveBack() {
+  if (!app.live) return;
+  const mine = ++backs;
+  try {
+    const id = await jxa(app.desk, JXA.behind, [NAME]);
+    if (/^\w[\w.-]*$/.test(id) && app.layer.at !== 'active' && mine === backs) await (handing = run(app.desk, 'open', ['-b', id]));
+  } catch (e) { console.warn('keyboard:', e.message); }
+}
+
+function drawSheet(name, keep = false) {
+  const scroll = keep ? $('sheet').querySelector('.sheet-body')?.scrollTop ?? 0 : 0;
+  sheet?.close?.(); sheet = name ? SHEETS[name](app) : null; $('sheet').hidden = !sheet; if (!sheet) { $('sheet').replaceChildren(); return; }
+  $('sheet').dataset.wide = !!sheet.wide; $('sheet').setAttribute('aria-label', sheet.title);
+  $('sheet').replaceChildren(el('header', {}, el('h2', {}, sheet.title), iconButton('close', `Close ${sheet.title}`, () => send({ type: 'shut' }))), el('div.sheet-body', { tabIndex: sheet.foot ? 0 : null }, sheet.node), ...(sheet.foot ? [sheet.foot] : []));
+  sheet.mounted?.($('sheet').querySelector('.sheet-body'));
+  $('sheet').querySelector('.sheet-body').scrollTop = scroll;
+  if (!keep) focusSheet();
+}
+const focusSheet = () => ($('sheet').querySelector(sheet?.first ?? '.sheet-body :is(button,input,select)') ?? $('sheet').querySelector('button'))?.focus({ focusVisible: false, preventScroll: true });
+
+// ---------- what a line in the command bar does
+/** In the preview nothing really happens, and the notice says so. */
+const tell = (did, would) => app.notice(app.live ? did : `In the app on your Mac this ${would}.`);
+const opening = async (args, name) => {
+  backs++; send({ type: 'away' }); await handing.catch(() => {}); // nobody brings the app from before forward now
+  const r = await run(app.desk, 'open', args).catch((e) => ({ code: 1, err: e.message }));
+  if (r.code !== 0) { app.trouble(`${name} did not open: ${r.err.trim().split('\n').at(-1) || 'macOS refused'}`); given = giveBack(); } else if (!app.live) tell('', `opens ${name}`);
+};
+const ACTS = {
+  routine: ({ id }) => app.startRoutine(app.routines.find((r) => r.id === id)),
+  timer({ minutes, name }) { app.timers.add(minutes, name); send({ type: 'toggle' }); app.notice(`Timer set${name ? ` for ${name}` : ''}: ${minutes < 1 ? `${Math.round(minutes * 60)} s` : duration(Math.round(minutes * 100) / 100)}.`); },
+  cancelTimer: ({ id }) => app.cancelTimer(id),
+  async note({ text }, typed = `note ${text}`) {
+    send({ type: 'toggle' });
+    try { await addPage(app.desk, { kind: 'page', title: text.length > 70 ? `${text.slice(0, 70)}…` : text, body: text.length > 70 ? text : '' }); tell('Saved to Ledge.', 'is saved to Ledge'); }
+    catch (e) { bar.keep(typed); app.trouble(`The note was not saved: ${e.message}. Your text is still in the command bar.`); }
+  },
+  app: ({ path, name }) => opening([path], name),
+  link: ({ url }) => opening([url], new URL(url).hostname),
+  async copy({ text }) { try { await app.copy(text); app.notice(`${text} copied.`); } catch { app.trouble(`Copying did not work. The result is ${text}`); } send({ type: 'toggle' }); },
+  sheet: ({ sheet: name }) => send({ type: 'open', sheet: name }),
+  hide: () => send({ type: 'hide' }),
+  stop: () => app.stopRoutine(),
+};
+
+// ---------- timers, notices, sound
+function timersChanged(all) { save('timers', all); panels.draw('timers'); drawTray(); setAlarm(); }
+function setAlarm() { wake?.(app.layer.at === 'hidden' || document.hidden ? running(app.timers.all)[0]?.end ?? null : null); }
+function ring(t, late) {
+  const text = `${t.name || 'Timer'} is done${late ? `, since ${new Date(t.end).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : ''}.`;
+  app.notice(text); notify(text); if (app.settings.sound) app.ring();
+}
+const allowed = async (name) => (await app.desk.d.permissions.state(name)) === 'granted';
+/** Resolves whether macOS took it. */
+async function notify(body) {
+  try { if (!app.live || !(await allowed('notifications'))) return false; await app.desk.d.notification.show({ body: body.length > 300 ? `${body.slice(0, 299)}…` : body }); return true; }
+  catch (e) { console.warn('notification:', e.message); return false; }
+}
+
+// ---------- files. The preview has none.
+function save(name, value) { files?.[name].save(value).catch((e) => { console.warn(e); app.trouble('Your change was not saved. Check the free space on your Mac.'); }); }
+async function openFiles() {
+  const file = (name, parse) => jsonFile(app.desk, `${SUPPORT}/overhang/${name}.json`, parse), all = { settings: file('settings', parseSettings), routines: file('routines', parseRoutines), approvals: file('approvals', parseApprovals), timers: file('timers', parseTimers) };
+  const [settings, routines, approvals, timers] = await Promise.all(Object.values(all).map((f) => f.load()));
+  Object.assign(app, { settings, routines, approvals }); app.timers.load(timers); files = all;
+}
+async function findApps() {
+  const places = ['/Applications', '/Applications/Utilities', '/System/Applications', '/System/Applications/Utilities', '~/Applications'];
+  const all = await Promise.all(places.map((p) => app.desk.d.fs.readdir(p).then((l) => l.filter((x) => x.name.endsWith('.app')).map((x) => ({ name: x.name.slice(0, -4), path: `${p.replace(/^~/, app.desk.home)}/${x.name}` })), () => [])));
+  app.apps = [...new Map(all.flat().reverse().map((a) => [a.name, a])).values()].sort((a, b) => a.name.localeCompare(b.name)); bar.draw();
+}
+
+// ---------- the ways in: shortcut and menu bar
+function pressed() {
+  if (app.recording && app.layer.at === 'active') { app.recording(); return; }
+  if (app.layer.at !== 'active') findApps();
+  send({ type: 'toggle' });
+}
+/** Takes these keys and only then gives up the ones before. Resolves whether they work. */
+async function useShortcut(keys = app.settings.shortcut) {
+  const g = app.desk.d.globalShortcut, old = shortcutUsed;
+  if (!(await allowed('shortcuts'))) { shortcutState = 'denied'; return false; }
+  if (old === keys) return true;
+  if (!(await g.register(keys, pressed).catch(() => false))) { if (!old) shortcutState = 'taken'; return false; }
+  shortcutUsed = keys; shortcutState = 'on';
+  if (old) await g.unregister(old).catch((e) => console.warn('old shortcut:', e.message));
+  return true;
+}
+let picture;
+function drawTray() {
+  if (!trayOn) return;
+  const now = running(app.timers.all), at = app.layer.at, busy = app.runner.run?.at === 'running', left = (t) => countdown(Math.max(0, t.end - Date.now())).replace(/^(\d+):\d\d$/, (_, m) => `${+m + 1} min`);
+  const title = now[0] ? left(now[0]) : '', sign = JSON.stringify([title, at, busy, now.map((t) => [t.name, left(t)]), app.routines.map((r) => [r.id, r.name])]);
+  if (sign === trayShown) return; trayShown = sign;
+  app.desk.d.tray.set({ icon: picture ??= trayIcon(), iconIsTemplate: true, title, toolTip: NAME, menu: [
+    { label: 'Show', enabled: at !== 'active', click: () => { findApps(); send({ type: 'show' }); } }, { type: 'separator' },
+    ...app.routines.map((r) => ({ label: `Start ${r.name}`, enabled: !busy, click: () => app.startRoutine(app.routines.find((x) => x.id === r.id) ?? r) })), ...(busy ? [{ label: `Stop ${app.runner.run.routine.name}`, click: () => app.stopRoutine() }] : []),
+    { type: 'separator' }, ...now.map((t) => ({ label: `${t.name || 'Timer'}, ${left(t)}`, submenu: [{ label: 'Cancel Timer', click: () => app.cancelTimer(t.id) }] })), ...(now.length ? [{ type: 'separator' }] : []),
+    { label: 'Settings', click: () => send({ type: 'show', sheet: 'settings' }) }, { label: 'Quit Panels', enabled: at !== 'hidden', click: () => send({ type: 'hide' }) },
+  ] }).catch((e) => { trayShown = ''; console.warn('menu bar:', e.message); });
+}
+
+// ---------- the clockwork
+let checked = 0;
+function tick() {
+  app.timers.tick();
+  const seen = ['glance', 'active'].includes(app.layer.at) && !document.hidden;
+  if (seen) { app.poller?.tick(wanted(app.settings)); panels.tick(); }
+  drawTray(); // by the clock, not by counting beats: a hidden page gets one a minute
+  if (Date.now() - checked > 10_000) { checked = Date.now(); hold?.check(); }
+}
+
+// ---------- the parts on screen
+const layer = $('layer'), bar = commandBar(app), panels = board(app, layer, bar.node);
+layer.append(el('section.sheet', { id: 'sheet', role: 'dialog', hidden: true }), el('p.way-out', {}, el('kbd', {}, 'Esc'), ' or a click beside the panels gives your screen back'));
+
+function makeParts() {
+  app.poller = createPoller(Object.fromEntries(Object.entries(PANELS).filter(([, p]) => p.source).map(([id, { source }]) => [id, { ...source, read: (signal, before) => source.read({ desk: stoppable(app.desk, signal), settings: app.settings, signal }, before) }])),
+    (id) => { try { panels.draw(id === 'events' ? 'now' : id, true); } catch (e) { panic(e); } });
+  app.runner = createRunner({ allowed: (s, text) => app.approvals[s.id] === text,
+    context: (signal) => ({ desk: stoppable(app.desk, signal), apps: app.apps, kept: [], timer: (m, n) => app.timers.add(m, n), sleep: sleeper(signal) }),
+    onChange(r) { panels.rope(r && rope(app, r)); if (r) sheet?.run?.(r); bar.draw(); drawTray(); } });
+}
+
+layer.addEventListener('pointerup', (e) => { if (e.button === 0 && downOutside && outside(e.target)) send({ type: 'outside' }); });
+const outside = (n) => !n.closest('.panel, #bar, .sheet, .k-toasts, button, a');
+let downOutside = false;
+layer.addEventListener('pointerdown', (e) => { downOutside = outside(e.target); });
+addEventListener('keydown', (e) => {
+  if (e.isComposing || app.layer.at !== 'active') return;
+  if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); send({ type: 'escape' }); }
+});
+addEventListener('blur', () => { if (app.live) send({ type: 'blur' }); });
+addEventListener('focus', () => { if (app.live) usePermissions().catch((e) => console.warn(e)); });
+document.addEventListener('visibilitychange', setAlarm);
+addEventListener('online', () => app.poller?.hurry());
+addEventListener('resize', () => panels.wire(app.layer.at === 'active' && !app.layer.open));
+
+// ---------- starting
+async function usePermissions() {
+  trayOn = await allowed('menu-bar'); drawTray();
+  if (shortcutState === 'denied') await useShortcut();
+}
+/** Full access and floating are needed, and one way to call it. */
+async function ready() { const p = await app.desk.d.permissions.state(); return p['full-access'] === 'granted' && p.overlay === 'granted' && (p.shortcuts === 'granted' || p['menu-bar'] === 'granted'); }
+
+async function takeWindow() {
+  const d = app.desk.d, { reloading, applied } = await d.window.setOptions(WINDOW);
+  if (reloading) return false;
+  if (applied === 'next_open') throw new Error(`Close ${NAME} and open it once more, so that it can float over your windows.`);
+  hold = createHold({ win: d.window, screens: d.screen, hasFocus: () => document.hasFocus(), spare: () => ({ x: screen.availLeft ?? 0, y: screen.availTop ?? 0, width: screen.availWidth, height: screen.availHeight }),
+    onFit(i) { // clicks pass through by now, so the page may become see-through
+      const clear = app.layer.at !== 'setup'; document.documentElement.toggleAttribute('data-clear', clear);
+      for (const [k, v] of Object.entries(i)) document.documentElement.style.setProperty(`--in-${k}`, `${v}px`);
+      requestAnimationFrame(() => panels.wire(app.layer.at === 'active' && !app.layer.open));
+    },
+    onFault: panic, onLost: () => send({ type: 'blur' }) });
+  d.window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }).catch((e) => console.warn('workspaces:', e.message));
+  return true;
+}
+
+function showSetup(message = '') {
+  const start = el('button.ct-btn', { type: 'button', disabled: true, onclick: () => { start.disabled = true; startOnMac().catch(cannotStart); } }, `Start ${NAME}`), list = el('ul.k-steps'), p = app.desk.d.permissions;
+  const ask = async (name) => { if ((await p.state(name)) === 'prompt') await askAccess(app.desk); else await p.manage(); if ((await p.state(name)) !== 'granted') throw new Error('It is still off. Press the button again to change that.'); };
+  $('setup').replaceChildren(el('div.cover', { 'aria-hidden': 'true' }, el('img', { src: 'ds/art/sun-torn.svg', alt: '' }), el('img', { src: 'ds/art/matterhorn.webp', alt: '' }), el('img', { src: 'ds/art/climber-ink.svg', alt: '' })),
+    el('div.setup-body', {}, el('h1', {}, `Set Up ${NAME}`), message && el('p.trouble', { role: 'alert' }, message), el('p', {}, 'Panels lie over your screen and your clicks go through them. The shortcut lets you type, Escape gives the screen back.'), list), el('footer', {}, start));
+  setupList(list, [
+    { id: 'access', title: 'Access To Your Mac', detail: 'To read battery, disk and Ledge, ask your servers, and open apps in a routine.', label: 'Allow', check: () => p.state('full-access').then((s) => s === 'granted'), act: () => ask('full-access') },
+    { id: 'overlay', title: 'Float Over Other Windows', detail: 'So that the panels stay on top, on every desktop.', label: 'Allow', check: () => p.state('overlay').then((s) => s === 'granted'), act: () => ask('overlay') },
+    { id: 'way', title: 'A Way To Call It', detail: `The shortcut ${label(app.settings.shortcut)}, or the icon in the menu bar. One of them is enough.`, label: 'Allow', check: async () => (await p.state('shortcuts')) === 'granted' || (await p.state('menu-bar')) === 'granted', act: () => ask('shortcuts') },
+    { id: 'notes', title: 'Notifications', detail: 'Optional. For a timer that ends while the panels are hidden.', label: 'Allow', optional: true, check: () => p.state('notifications').then((s) => s === 'granted'), act: () => ask('notifications') },
+  ], (all) => { start.disabled = !all; });
+  see(); document.documentElement.removeAttribute('data-clear');
+  if (hold) hold.apply(windowFor(app.layer));
+}
+const cannotStart = (e) => { console.warn(e); app.live = false; send({ type: 'setup' }); showSetup(`${NAME} could not start: ${e.message}`); };
+
+async function startOnMac() {
+  const { desk } = app; desk.home ||= await desk.d.os.homedir();
+  if (!hold && !(await takeWindow())) return; // the page reloads by itself and comes back here
+  await openFiles();
+  app.layer = { ...app.layer, rest: app.settings.rest }; app.live = true;
+  makeParts(); wake = alarm(desk, () => app.timers.tick()); panels.arrange(); findApps();
+  await useShortcut(); await usePermissions();
+  send({ type: 'ready' });
+  if (!trayOn && shortcutState !== 'on') { send({ type: 'show', sheet: 'settings' }); app.notice('The shortcut does not work, so there is no way to call the command bar. Pick other keys or allow the menu bar icon.'); }
+  else if (shortcutState === 'taken') app.trouble(`${label(app.settings.shortcut)} is used by another app. Pick other keys in Settings, from the menu bar.`);
+  else if (!localStorage.getItem('seen')) { localStorage.setItem('seen', '1'); send({ type: 'show' }); }
+  tick(); setInterval(tick, 1000);
+}
+async function startPreview(install, line = '') {
+  document.body.dataset.kind = 'web';
+  const { drawnDesk } = await import('./drawndesk.js');
+  app.desk = pretendDesk(install); app.settings = sampleSettings(); app.routines = parseRoutines(undefined);
+  makeParts(); app.timers.load(sampleTimers()); panels.arrange(); findApps();
+  $('desk').replaceChildren(drawnDesk(app)); $('desk').hidden = false;
+  addEventListener('keydown', (e) => { if (e.altKey && e.shiftKey && e.code === 'KeyH') { e.preventDefault(); send({ type: 'toggle' }); } });
+  if (line) { $('strip').hidden = false; $('strip').textContent = line; } else installStrip($('strip'), app.desk, NAME);
+  send({ type: 'ready' }); if (matchMedia('(min-width: 1001px)').matches) send({ type: 'show' });
+  tick(); setInterval(tick, 1000);
+}
+
+async function boot() {
+  setTheme(savedTheme());
+  const slow = setTimeout(() => { $('boot').firstElementChild.textContent = 'Still connecting. This can take a minute.'; }, 4000);
+  window.claude?.use('sample').then((s) => { app.sample = s; bar.draw(); }, () => {});
+  const desk = await openDesk(); clearTimeout(slow);
+  if (desk.kind === 'web') return startPreview(desk.install);
+  if (!desk.mac) return startPreview(null, 'Overhang needs a Mac to float over the screen and to run routines. On this computer you see sample data.');
+  app.desk = desk; document.body.dataset.kind = 'app';
+  appIcon().then((draw) => setIcon(desk, draw)).catch((e) => console.warn(e));
+  if ((await desk.d.permissions.state('overlay')) === 'granted' && !(await takeWindow())) return;
+  if (await ready()) await startOnMac(); else showSetup();
+}
+boot().catch((e) => { if (app.desk?.kind === 'app') cannotStart(e); else { console.warn(e); $('boot').firstElementChild.textContent = `Overhang could not start: ${e.message}`; } });

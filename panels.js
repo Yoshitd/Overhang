@@ -3,11 +3,12 @@ import { el, jxa, run, when } from './kit.js';
 import { fromFile, ROOT, FOLDERS } from './pages.js';
 import { readCards } from './cards.js';
 import { JXA } from './mac.js';
+import { isOld } from './pops.js';
 import { limited, pooled } from './programs.js';
 import { button, iconButton, langOf, svg } from './ui.js';
 import * as r from './readings.js';
 
-const MIN = 60_000, OLD = 10 * MIN;
+const MIN = 60_000;
 /** For every curl: brackets in an address are only brackets, never a list of addresses. */
 const CURL = ['--globoff', '-sS'];
 /** What a program prints, or '' when it fails or takes too long: one that hangs costs one line of a panel, not the panel. */
@@ -43,7 +44,9 @@ function spark(past) {
   return svg('svg', { class: 'spark', viewBox: '0 0 100 26', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, svg('path', { d: 'M0 25H100' }), svg('polyline', { points: pts }));
 }
 
-/** @type {Object<string, {title:string, source?:{every:number, limit?:number, read:Function}, view:(app:object, reading:object)=>{nodes:Node[], quiet?:boolean, tone?:string}}>} */
+/** @type {Object<string, {title:string, source?:{every:number, limit?:number, read:Function}, view:(app:object, reading:object)=>{nodes:Node[], quiet?:boolean, tone?:string}, brief?:(app:object, reading:object)=>Brief|null}>}
+ * @typedef {{text:string, say:string, tone?:'needs-you'|'problem', attrs?:object}} Brief   its line on the edge strip. text: at most 6 characters. say: the whole of it, for a screen reader and the tooltip. attrs: for the text, so that what tick() refreshes in a card runs there too
+ */
 export const PANELS = {
   now: {
     title: 'Now',
@@ -60,6 +63,7 @@ export const PANELS = {
         items.length > 5 ? el('p.none', {}, `And ${items.length - 5} more in Ledge.`) : null,
       ].filter(Boolean) };
     },
+    brief: (app, { data }) => ({ text: app.time(), say: `${app.date()}${data ? `, ${data.length || 'nothing'} due in Ledge` : ''}`, attrs: { 'data-clock': '' } }),
   },
   events: { // shown inside Now; Calendar is slow, so it is asked seldom
     source: { every: 10 * MIN, limit: MIN, read: async ({ desk }) => r.parseEvents(await jxa(desk, JXA.events).catch((e) => { throw e.kind === 'automation' ? new Error('not allowed. Turn it on in System Settings, Privacy & Security, Automation.') : e; }), Date.now()) },
@@ -71,6 +75,13 @@ export const PANELS = {
       return { quiet: !list.length, tone: list.some((t) => t.rung) ? 'needs-you' : '', nodes: list.length ? [el('ul.timers', {}, list.map((t) => el('li', { 'data-rung': t.rung },
         el('span.t-name', { lang: langOf(t.name) }, t.name || `${t.minutes} min`), t.rung ? el('span.t-left', {}, 'Done') : el('span.t-left', { 'data-until': t.end }, r.countdown(t.end - Date.now())),
         el('span.ct-note', {}, `${t.rung ? 'at' : 'until'} ${when(new Date(t.end).toISOString())}`), iconButton('close', t.rung ? `Remove ${t.name || 'timer'}` : `Cancel ${t.name || 'timer'}`, () => app.cancelTimer(t.id), { 'data-key': t.id }))))] : [el('p.none', {}, 'No timer runs. Type this:', el('kbd', {}, 'timer 25 physics'))] };
+    },
+    /** One that rang comes first, then the next to end. Under an hour it runs by itself. */
+    brief(app) {
+      const [t] = [...app.timers.all].sort((a, b) => b.rung - a.rung || a.end - b.end); if (!t) return null;
+      const name = t.name || 'Timer', left = t.end - Date.now(), min = Math.ceil(left / MIN), at = when(new Date(t.end).toISOString());
+      if (t.rung) return { text: 'Done', say: `${name}, done at ${at}`, tone: 'needs-you' };
+      return { say: `${name}, until ${at}`, ...(min > 60 ? { text: `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, '0')}` } : { text: r.countdown(left), attrs: { 'data-until': t.end } }) };
     },
   },
   mac: {
@@ -92,6 +103,7 @@ export const PANELS = {
         row('Download', d.net ? `${r.bytes(d.net.down)}/s` : 'measuring'), row('Upload', d.net ? `${r.bytes(d.net.up)}/s` : 'measuring'),
       ].filter(Boolean) };
     },
+    brief: (app, { data }) => (Number.isFinite(data?.cpu) ? { text: `${data.cpu}%`, say: `Processor ${data.cpu}%` } : null),
   },
   servers: {
     title: 'Servers',
@@ -110,15 +122,24 @@ export const PANELS = {
       };
       return { tone: bad.length ? 'problem' : '', nodes: data ? [el('ul.hosts', {}, [...data].sort((a, b) => worst.indexOf(toneOf(a)) - worst.indexOf(toneOf(b))).map(item))] : [el('p.none', {}, 'Asking the servers')] };
     },
+    brief(app, { data }) {
+      if (!data?.length) return null;
+      const bad = data.filter((s) => !s.ok); if (!bad.length) return { text: `${data.length} up`, say: `${plural(data.length, 'server')} up` };
+      return { text: bad.length > 9 ? `${bad.length} off` : `${bad.length} down`, say: `Down: ${bad.map((s) => s.name).join(', ')}`, tone: 'problem' };
+    },
   },
   cards: {
     title: 'Agents',
     source: { every: 5000, read: ({ desk }) => readCards(desk) },
     view(app, { data }) {
-      const list = data ?? [], old = (c) => Date.now() - Date.parse(c.at) > OLD, wants = list.some((c) => c.tone === 'needs-you' && !old(c));
-      return { quiet: !list.length, tone: wants ? 'needs-you' : list.some((c) => c.tone === 'problem' && !old(c)) ? 'problem' : '', nodes: list.length ? list.slice(0, 4).map((c) => el('article.card', { 'data-tone': c.tone, 'data-old': old(c) },
-        el('h3', { lang: langOf(c.title) }, c.title), c.tone === 'needs-you' && !old(c) && el('span.flag', {}, 'Needs you'), c.lines.length ? el('ul', {}, c.lines.map((l) => el('li', { lang: langOf(l) }, l))) : null,
-        el('p.ct-note', {}, `${c.app[0].toUpperCase()}${c.app.slice(1)}, ${old(c) ? `old, from ${when(c.at)}` : when(c.at)}`))) : [el('p.none', {}, 'Belay shows its agents here while they work.')] };
+      const list = data ?? [], wants = list.some((c) => c.tone === 'needs-you' && !isOld(c));
+      return { quiet: !list.length, tone: wants ? 'needs-you' : list.some((c) => c.tone === 'problem' && !isOld(c)) ? 'problem' : '', nodes: list.length ? list.slice(0, 4).map((c) => el('article.card', { 'data-tone': c.tone, 'data-old': isOld(c) },
+        el('h3', { lang: langOf(c.title) }, c.title), c.tone === 'needs-you' && !isOld(c) && el('span.flag', {}, 'Needs you'), c.lines.length ? el('ul', {}, c.lines.map((l) => el('li', { lang: langOf(l) }, l))) : null,
+        el('p.ct-note', {}, `${c.app[0].toUpperCase()}${c.app.slice(1)}, ${isOld(c) ? `old, from ${when(c.at)}` : when(c.at)}`))) : [el('p.none', {}, 'Belay shows its agents here while they work.')] };
+    },
+    brief(app, { data }) {
+      const list = (data ?? []).filter((c) => !isOld(c)), c = ['needs-you', 'problem'].map((t) => list.find((x) => x.tone === t)).find(Boolean) ?? list[0]; if (!c) return null;
+      return { say: c.title, ...({ 'needs-you': { text: 'Asks', tone: 'needs-you' }, problem: { text: 'Error', tone: 'problem' } }[c.tone] ?? { text: 'OK' }) };
     },
   },
   weather: {
@@ -135,6 +156,7 @@ export const PANELS = {
       const day = (name, d) => d && row(name, `${d.lo}° to ${d.hi}°${d.rain === null ? '' : `, rain ${d.rain}%`}`);
       return { nodes: [el('p.sky', {}, el('span', {}, `${w.now}°`), el('span', {}, el('strong', {}, w.sky), el('span.ct-note', { lang: langOf(city.name) }, city.name.split(',')[0]))), day('Today', w.today), day('Tomorrow', w.tomorrow)].filter(Boolean) };
     },
+    brief: (app, { data: w }) => (app.settings.city && w ? { text: `${w.now}°`, say: `${app.settings.city.name.split(',')[0]}, ${w.now}°, ${w.sky.toLowerCase()}` } : null),
   },
 };
 /** The sources that have to be looked at now. */

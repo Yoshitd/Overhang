@@ -1,6 +1,6 @@
 // The settings sheet. Built fresh each time it opens; every change counts at once.
-import { el, savedTheme, THEMES } from './kit.js';
-import { goodUrl, MOST_SERVERS, newId, PLACES, SLOTS } from './data.js';
+import { abs, el, savedTheme, THEMES } from './kit.js';
+import { goodUrl, MOST_FOLDERS, MOST_SERVERS, newId, parseFolder, PLACES, sameFolder, SLOTS } from './data.js';
 import { findCity, PANELS } from './panels.js';
 import { sshHosts } from './readings.js';
 import { fromKeys, label } from './shortcut.js';
@@ -72,6 +72,25 @@ function weather(app) {
   } }, input, button('Find City', null, 'outline', { type: 'submit' })), note, found);
 }
 
+function work(app) {
+  const list = el('ul.rows'), note = el('p.hint', { role: 'status' }), input = el('input.ct-input.k-input', { placeholder: '~/Projects', 'aria-label': 'Folder with Git projects', autocomplete: 'off', spellcheck: false });
+  const put = (next) => { app.set({ folders: next }); app.poller.refresh('work', true); draw(); };
+  function draw() {
+    const now = app.settings.folders;
+    list.replaceChildren(...now.map((f) => el('li', {}, el('span', { lang: langOf(f) }, f), iconButton('trash', `Remove ${f}`, () => { put(now.filter((x) => x !== f)); input.focus(); app.notice('Removed.', { label: 'Undo', run: () => put(now) }); }))));
+  }
+  async function add() {
+    const folder = parseFolder(input.value, app.desk.home); if (!folder) { note.textContent = 'That is not a folder. Type one like ~/Projects'; return; }
+    note.textContent = 'Looking for it';
+    const there = await app.desk.d.fs.stat(abs(app.desk, folder)).then((s) => s.isDirectory, () => false), now = app.settings.folders, same = now.find((f) => sameFolder(f, folder));
+    note.textContent = !there ? `There is no folder ${folder} on this Mac.` : same ? `${same} is already on the list.` : now.length >= MOST_FOLDERS ? `${MOST_FOLDERS} folders is the most. Remove one first.` : '';
+    if (!note.textContent) { input.value = ''; put([...now, folder]); }
+  }
+  draw();
+  return section('Unfinished Work', hint('Overhang looks for Git projects in these folders and one level down, and tells what is not committed or not pushed. It only reads. macOS may ask once whether it may look into Downloads, Documents or Desktop.'), list,
+    el('form.setting', { onsubmit: (e) => { e.preventDefault(); add(); } }, input, button('Watch Folder', null, 'outline', { type: 'submit' })), note);
+}
+
 export function settingsSheet(app) {
   const { settings: s } = app;
   const place = (id, patch) => app.set({ places: app.settings.places.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
@@ -87,7 +106,7 @@ export function settingsSheet(app) {
     section('Panels', el('ul.rows', {}, s.places.map(row)),
       button('Put Them Back', () => { app.set({ places: PLACES }); app.reopen(); }), hint('The keys of a panel show or hide it from any app. You can also drag a panel by its title, or move it with the arrow keys.')),
     section('Calendar', toggle("Today's events in Now", s.calendar, (calendar) => { app.set({ calendar }); app.poller.refresh('events', true); }), hint('macOS asks once whether Overhang may read Calendar. An event that repeats shows only on the day it was first made for.')),
-    weather(app), servers(app),
+    weather(app), servers(app), work(app),
     section('Timers', toggle('Sound when a timer ends', s.sound, (sound) => app.set({ sound })), button('Play It', () => app.ring())),
     section('Colours', choice('Colours', Object.fromEntries(THEMES.map((t) => [t, t[0].toUpperCase() + t.slice(1)])), savedTheme(), (t) => app.theme(t))),
     app.live && section('Permissions', button('Open Permissions', () => app.desk.d.permissions.manage())));

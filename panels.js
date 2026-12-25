@@ -87,7 +87,7 @@ export const PANELS = {
     title: 'Unfinished Work',
     source: { every: 2 * MIN, limit: 45_000, read: ({ desk, settings, signal }) => readWork(desk, settings.folders, signal) },
     view(app, { data: d }) {
-      if (!app.settings.folders.length) return { quiet: true, nodes: [el('p.none', {}, 'Name a folder with Git projects.'), button('Choose A Folder', () => app.send({ type: 'open', sheet: 'settings' }))] };
+      if (!app.settings.folders.length) return { quiet: true, nodes: [button('Choose A Project Folder', () => app.send({ type: 'open', sheet: 'settings' }))] };
       if (!d) return { nodes: [el('p.none', {}, 'Looking through your projects')] };
       const none = d.looked ? 'Everything is committed.' : d.skipped || d.silent || d.unread.length ? '' : 'There is no Git project in these folders.', left = d.open.length - 5;
       return { nodes: [

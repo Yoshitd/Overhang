@@ -3,7 +3,7 @@ import { el } from './kit.js';
 import { nudge, placeIn, SLOTS } from './data.js';
 import { PANELS } from './panels.js';
 import { hover } from './hover.js';
-import { countdown } from './readings.js';
+import { countdown, played } from './readings.js';
 import { iconButton } from './ui.js';
 import { wires } from './wires.js';
 
@@ -70,6 +70,7 @@ export function board(app, layer, bar) {
     tick() {
       const now = Date.now(), put = (n, t) => { if (n.textContent !== t) n.textContent = t; };
       for (const n of layer.querySelectorAll('[data-until]')) put(n, countdown(n.dataset.until - now));
+      for (const n of layer.querySelectorAll('[data-since]')) put(n, played(n.dataset, now));
       for (const n of layer.querySelectorAll('[data-clock]')) put(n, app.time());
       for (const n of layer.querySelectorAll('[data-date]')) put(n, app.date());
     },

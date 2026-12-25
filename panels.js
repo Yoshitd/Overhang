@@ -4,6 +4,7 @@ import { fromFile, ROOT, FOLDERS } from './pages.js';
 import { readCards } from './cards.js';
 import { JXA } from './mac.js';
 import { limited, pooled } from './programs.js';
+import { MOST_PROJECTS, readWork } from './work.js';
 import { button, iconButton, langOf, svg } from './ui.js';
 import * as r from './readings.js';
 
@@ -15,6 +16,8 @@ const text = (desk, signal, cmd, args) => limited(desk, 8000, signal, (d) => run
 const row = (label, value, ...more) => el('div.line', {}, el('span', {}, label), el('span.val', {}, value ?? 'no reading'), ...more);
 const meter = (percent, bad) => el('div.meter', { 'aria-hidden': 'true', 'data-bad': percent >= bad }, el('i', { style: `width:${Math.min(100, percent)}%` }));
 const shortUrl = (u) => u.replace(/^https?:\/\//, '').replace(/\/$/, '');
+/** On a node that says how far something has played: board.js counts on from here every second. */
+const counting = (d) => ({ 'data-since': d.at - d.seconds * 1000 / d.rate, 'data-length': d.length, 'data-rate': d.rate === 1 ? null : d.rate });
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Only the fields at the top are needed, and the text below can be very long. */
@@ -64,6 +67,37 @@ export const PANELS = {
   events: { // shown inside Now; Calendar is slow, so it is asked seldom
     source: { every: 10 * MIN, limit: MIN, read: async ({ desk }) => r.parseEvents(await jxa(desk, JXA.events).catch((e) => { throw e.kind === 'automation' ? new Error('not allowed. Turn it on in System Settings, Privacy & Security, Automation.') : e; }), Date.now()) },
   },
+  playing: {
+    title: 'Playing',
+    source: { every: 5000, limit: 15_000, async read({ desk }, before) {
+      const text = await jxa(desk, JXA.playing).catch((e) => { throw e.kind === 'failed' ? new Error('macOS does not say what is playing.') : e; }), now = Date.now(), d = r.parsePlaying(text, now);
+      return d && { ...d, paused: r.pausedAt(d, before, now) };
+    } },
+    view(app, { data: d }) {
+      if (!d) return { quiet: true, nodes: [el('p.none', {}, 'Nothing is playing.')] };
+      const now = Date.now(), at = r.position(d, now), time = at !== null && [el('span', d.playing ? counting(d) : {}, r.clock(at)), d.length && ` of ${r.clock(d.length)}`], where = d.playing ? d.app || 'Played' : d.app ? `Paused in ${d.app}` : 'Paused';
+      return { quiet: !d.playing && now - d.paused > OLD, nodes: [
+        el('p.song', {}, el('strong', { lang: langOf(d.title), title: d.title }, d.title), d.artist && el('span', { lang: langOf(d.artist) }, d.artist)),
+        time ? row(where, time, d.length && meter(at / d.length * 100, 101)) : el('p.none', {}, where),
+      ] };
+    },
+    brief: (app, { data: d }) => (d?.playing && d.seconds !== null ? { text: r.clock(r.position(d, Date.now()), true), say: `Playing ${[d.title, d.artist].filter(Boolean).join(', ')}`, attrs: { ...counting(d), 'data-short': '' } } : null),
+  },
+  work: {
+    title: 'Unfinished Work',
+    source: { every: 2 * MIN, limit: 45_000, read: ({ desk, settings, signal }) => readWork(desk, settings.folders, signal) },
+    view(app, { data: d }) {
+      if (!app.settings.folders.length) return { quiet: true, nodes: [el('p.none', {}, 'Name a folder with Git projects.'), button('Choose A Folder', () => app.send({ type: 'open', sheet: 'settings' }))] };
+      if (!d) return { nodes: [el('p.none', {}, 'Looking through your projects')] };
+      const none = d.looked ? 'Everything is committed.' : d.skipped || d.silent || d.unread.length ? '' : 'There is no Git project in these folders.', left = d.open.length - 5;
+      return { nodes: [
+        d.open.length ? el('ul.work', {}, d.open.slice(0, 5).map((p) => el('li', {}, el('span', { lang: langOf(p.name) }, p.name), el('span.val', {}, [p.changes && plural(p.changes, 'change'), p.ahead && `${p.ahead} to push`].filter(Boolean).join(', '))))) : none && el('p.none', {}, none),
+        ...[left > 0 && `And ${left} more.`, d.skipped && `${plural(d.skipped, 'project')} not looked at: the Git settings there can start programs.`, d.silent && `Git gave no answer for ${plural(d.silent, 'project')}.`, d.more && `Only the first ${MOST_PROJECTS} projects are looked at.`].filter(Boolean).map((t) => el('p.none', {}, t)),
+        ...d.unread.map((f) => el('p.trouble', {}, `${f} cannot be read.`)),
+      ].filter(Boolean) };
+    },
+    brief: (app, { data: d }) => (d?.open.length ? { text: String(d.open.length), say: `Unfinished work in ${plural(d.open.length, 'project')}` } : null),
+  },
   timers: {
     title: 'Timers',
     view(app) {
@@ -76,16 +110,17 @@ export const PANELS = {
   mac: {
     title: 'This Mac',
     source: { every: 5000, limit: 15_000, async read({ desk, signal }, before) {
-      const [top, pressure, batt, df, net] = await Promise.all([text(desk, signal, 'top', ['-l', '2', '-n', '0', '-s', '1']), text(desk, signal, 'memory_pressure', ['-Q']), text(desk, signal, 'pmset', ['-g', 'batt']), text(desk, signal, 'df', ['-k', '/']), text(desk, signal, 'netstat', ['-ibn'])]);
+      const [top, ps, cores, pressure, batt, df, net] = await Promise.all([text(desk, signal, 'top', ['-l', '2', '-s', '1', '-n', '20', '-o', 'cpu', '-stats', 'pid,cpu']), text(desk, signal, 'ps', ['-Awwo', 'pid=,comm=']), before?.cores ?? text(desk, signal, 'sysctl', ['-n', 'hw.logicalcpu']).then((n) => +n || null), text(desk, signal, 'memory_pressure', ['-Q']), text(desk, signal, 'pmset', ['-g', 'batt']), text(desk, signal, 'df', ['-k', '/']), text(desk, signal, 'netstat', ['-ibn'])]);
       const cpu = r.parseCpu(top), memory = r.parsePressure(pressure) ?? r.parseVmStat(await text(desk, signal, 'vm_stat', [])), disk = r.parseDisk(df), total = r.parseNet(net), sent = total && { ...total, at: Date.now() };
       if (cpu === null && memory === null && !disk) throw new Error('macOS gave no readings.');
-      return { cpu, memory, disk, battery: r.parseBattery(batt), net: r.rate(before?.sent, sent), sent, past: [...(before?.past ?? []), cpu ?? 0].slice(-60) };
+      return { cpu, cores, busiest: r.parseBusiest(top, ps, cores), memory, disk, battery: r.parseBattery(batt), net: r.rate(before?.sent, sent), sent, past: [...(before?.past ?? []), cpu ?? 0].slice(-60) };
     } },
     view(app, { data: d }) {
       if (!d) return { nodes: [el('p.none', {}, 'Reading')] };
       const b = d.battery, left = b?.minutes ? `, ${r.duration(b.minutes)} ${b.at === 'charging' ? 'to full' : 'left'}` : b && { full: ', full', plugged: ', plugged in', charging: ', charging' }[b.at] || '';
       return { nodes: [
         row('Processor', d.cpu === null ? null : `${d.cpu}%`), spark(d.past),
+        row('Busiest', d.busiest ? [el('span.cut', { title: d.busiest.name }, `${d.busiest.name},`), ` ${d.busiest.percent}%`] : 'none'),
         row('Memory', d.memory === null ? null : `${d.memory}%`, d.memory !== null && meter(d.memory, 90)),
         b && row('Battery', `${b.percent}%${left}`, meter(b.percent, 101)),
         row('Free disk', d.disk && r.bytes(d.disk.free)),
@@ -138,7 +173,7 @@ export const PANELS = {
   },
 };
 /** The sources that have to be looked at now. */
-export const wanted = (settings) => settings.places.filter((p) => p.on).flatMap((p) => (p.id === 'now' && settings.calendar ? ['now', 'events'] : p.id === 'weather' && !settings.city ? [] : p.id === 'servers' && !settings.servers.length ? [] : PANELS[p.id].source ? [p.id] : []));
+export const wanted = (settings) => settings.places.filter((p) => p.on).flatMap((p) => (p.id === 'now' && settings.calendar ? ['now', 'events'] : p.id === 'weather' && !settings.city ? [] : p.id === 'servers' && !settings.servers.length ? [] : p.id === 'work' && !settings.folders.length ? [] : PANELS[p.id].source ? [p.id] : []));
 /** Cities by name, to choose from. */
 export async function findCity(desk, name) {
   const got = await run(desk, 'curl', [...CURL, '--fail', '-m', '15', '--url', `https://geocoding-api.open-meteo.com/v1/search?count=5&format=json&language=${/[а-я]/i.test(name) ? 'bg' : 'en'}&name=${encodeURIComponent(name)}`]);

@@ -69,6 +69,13 @@ body:not([data-at=active]) .panel[data-quiet=true]{display:none}
 .card[data-old] :is(h3,li){color:var(--ink-muted)}.card[data-tone=problem]:not([data-old]) h3{color:var(--danger-text)}
 .sky{display:flex;align-items:center;gap:14px;margin-bottom:4px!important}.sky>:first-child{font:700 44px/1 var(--font-display)}.sky>:last-child{display:grid}
 
+/* the busiest app, what is playing, unfinished work. A long app name gives way, its percent does not */
+.line:has(.cut){grid-template-columns:auto minmax(0,1fr)}.val:has(.cut){display:flex;justify-content:flex-end;gap:1ch;white-space:nowrap}.cut{min-width:0;margin:0 -3px;padding:0 3px;overflow:hidden;text-overflow:ellipsis}
+.song{display:grid;gap:2px;overflow-wrap:anywhere}.song strong{margin:-3px;padding:3px;font:600 16px/1.3 var(--font-body);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.slot:has(>[data-panel=work]){flex-shrink:99}.panel[data-panel=work]:not([data-quiet=true]){flex:0 1 auto;min-height:82px;display:flex;flex-direction:column}[data-panel=work] .p-body{margin:0 -4px;padding:0 4px;min-height:0;overflow:auto} /* on a low screen this card gives way first, and scrolls */
+.work li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px;padding:4px 0}.work li>*{max-width:100%;overflow-wrap:anywhere}.work+.none{margin-top:4px}
+.settings .rows li:not(:has(>.keys)){padding:4px 0}@media(max-width:640px){.settings .rows li:has(>.keys){grid-template-columns:minmax(min-content,1fr) minmax(0,136px)}.settings .rows .ct-switch{overflow-wrap:normal}.settings .ct-switch input{flex:none}.settings .rows select{padding:0 6px}}
+
 /* the command bar */
 .type{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 16px;background:var(--bg);border:2px solid var(--ink);border-radius:var(--radius-sharp);box-shadow:var(--shadow-hard)}
 .ct .type input{outline:none}.type input{flex:1;min-width:0;min-height:48px;border:0;background:none;color:var(--ink);font:400 22px/1.3 var(--font-body)}.type input::placeholder{color:var(--ink-muted);opacity:1}

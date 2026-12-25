@@ -7,6 +7,9 @@ const PATHS = {
   rope: 'M8 3v18M8 6a2 2 0 1 0 .01 0M8 14a2 2 0 1 0 .01 0M13 8h7M13 16h7', close: 'M6 6l12 12M18 6 6 18', stop: 'M7 7h10v10H7z', play: 'M8 5.5v13l10-6.5z',
   up: 'M6 14.5 12 8.5l6 6', down: 'M6 9.5l6 6 6-6', trash: 'M4.5 6.5h15M9.5 6.5v-3h5v3M6.5 6.5l1 14h9l1-14M10 10.5v6M14 10.5v6', grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
   hide: 'M4 4l16 16M9.5 6a9.6 9.6 0 0 1 2.5-.3c5 0 8 4.300 9 6.300-.4.900-1.200 2.200-2.500 3.400M6 8C4.400 9.300 3.400 11 3 12c1 2 4 6.300 9 6.300 1.300 0 2.500-.3 3.500-.7', prompt: 'M5 6l6 6-6 6M13 18h6',
+  now: 'M12 3.5a8.5 8.5 0 1 0 .01 0M12 7.5V12l3 2', timers: 'M6.5 3.5h11M6.5 20.5h11M8 3.5V7l4 5 4-5V3.5M8 20.5V17l4-5 4 5v3.5', // these six stand for the panels of the same name
+  weather: 'M7.5 18.5a4 4 0 0 1-.6-7.95 5.5 5.5 0 0 1 10.7-.55 4.3 4.3 0 0 1-.6 8.5z', mac: 'M5 5.5h14v10H5zM2.5 19h19',
+  servers: 'M4 4.5h16v6H4zM4 13.5h16v6H4zM7.5 7.5h.01M7.5 16.5h.01', cards: 'M5 8.5h14v10.5H5zM12 8.5V4.5M9.5 12.5V14M14.5 12.5V14M2.5 12v3.5M21.5 12v3.5',
 };
 const NS = 'http://www.w3.org/2000/svg';
 export function svg(tag, attrs = {}, ...kids) {

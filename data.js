@@ -6,7 +6,8 @@
  * @typedef {string} Folder                                             '~', '~/…' or '/…', where Git projects are looked for. Settings also has folders:Folder[]
  * @typedef {{name:string, lat:number, lon:number}} City
  * @typedef {{id:string, kind:'web', url:string}|{id:string, kind:'ssh', host:string}} Server
- * @typedef {{rest:'glance'|'hidden', shortcut:string, sound:boolean, calendar:boolean, city:City|null, servers:Server[], places:Place[], panelKeys:Object<string, string>, recent:string[]}} Settings   panelKeys: panel id to the keys that show or hide it, only for panels that have some
+ * @typedef {{rest:'edge'|'cards'|'hidden', pops:boolean, shortcut:string, sound:boolean, calendar:boolean, city:City|null, servers:Server[], places:Place[], panelKeys:Object<string, string>, recent:string[]}} Settings   panelKeys: panel id to the keys that show or hide it, only for panels that have some.
+ *   rest: what stays on the screen when the person lets go, as in layer.js. pops: a card comes out by itself when it needs the person
  * @typedef {{id:string, name:string, minutes:number, end:number, rung:boolean}} Timer     end: ms since 1970, so a reload changes nothing
  * @typedef {{id:string, name:string, phrases:string[], steps:Step[]}} Routine
  * @typedef {{id:string, type:string, must:boolean} & Object<string, string|number|boolean>} Step   fields by type: see steps.js. must: a failure ends the routine
@@ -67,7 +68,7 @@ function parsePanelKeys(x, main) {
 export function parseSettings(x) {
   const s = obj(x), shortcut = ACCEL.test(s.shortcut) ? s.shortcut : 'Alt+Shift+H';
   return {
-    rest: s.rest === 'hidden' ? 'hidden' : 'glance', shortcut, panelKeys: parsePanelKeys(s.panelKeys, shortcut),
+    rest: ['cards', 'hidden'].includes(s.rest) ? s.rest : 'edge', pops: s.pops !== false, shortcut, panelKeys: parsePanelKeys(s.panelKeys, shortcut), // rest: 'glance', from before, is the edge now
     sound: s.sound !== false, calendar: s.calendar === true, city: parseCity(s.city),
     servers: list(s.servers).map(parseServer).filter(Boolean).slice(0, MOST_SERVERS), places: parsePlaces(s.places),
     folders: list(s.folders).map((f) => parseFolder(f)).filter((f, i, all) => f && all.findIndex((g) => g && sameFolder(f, g)) === i).slice(0, MOST_FOLDERS),

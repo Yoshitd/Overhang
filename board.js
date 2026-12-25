@@ -2,6 +2,7 @@
 import { el } from './kit.js';
 import { nudge, placeIn, SLOTS } from './data.js';
 import { PANELS } from './panels.js';
+import { hover } from './hover.js';
 import { countdown } from './readings.js';
 import { iconButton } from './ui.js';
 import { wires } from './wires.js';
@@ -12,7 +13,7 @@ export function board(app, layer, bar) {
   const slots = Object.fromEntries(SLOTS.map((s) => [s, el('div.slot', { 'data-slot': s })])), shells = new Map();
   const ropeBox = el('section.panel.run', { 'aria-label': 'Running routine', hidden: true }), marks = el('div.marks', { 'aria-hidden': 'true' }, SLOTS.map(() => el('i')));
   slots.mc.append(bar); slots.bc.append(ropeBox);
-  const lines = wires(layer, bar);
+  const lines = wires(layer, bar); hover(layer);
   layer.prepend(lines.node, marks, el('div', { id: 'cols' }, ['l', 'c', 'r'].map((c) => el('div.col', { 'data-col': c }, ['t', 'm', 'b'].map((r) => slots[r + c])))));
 
   for (const [id, p] of Object.entries(PANELS)) {

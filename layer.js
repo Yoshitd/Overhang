@@ -6,7 +6,7 @@
  *   setup: an ordinary window, never screen sized. hidden: no window. glance: seen, clicks pass through. active: takes clicks and keys.
  *   open: the sheet over the command bar. It survives a loss of focus (you went to look something up), except 'ask'.
  *
- * Events: ready | toggle | away (another app is about to come forward) | show(sheet?) | open(sheet) | shut | escape | outside | blur | fault | hide | rest(rest) | setup
+ * Events: ready | toggle | away (another app is about to come forward) | show(sheet?) | peek (a panel's own keys with nothing on the screen: seen, but no mouse or keyboard) | open(sheet) | shut | escape | outside | blur | fault | hide | rest(rest) | setup
  */
 
 /** @returns {Layer} */
@@ -18,7 +18,7 @@ const back = (s) => (s.open ? { ...s, open: null } : goRest(s));
 
 const RULES = {
   setup: { ready: goRest },
-  hidden: { toggle: wake, show: wake },
+  hidden: { toggle: wake, show: wake, peek: (s) => ({ ...s, at: 'glance' }) },
   glance: { toggle: wake, show: wake, hide: (s) => ({ ...s, at: 'hidden' }) },
   active: {
     toggle: goRest, away: goRest, escape: back, outside: back, fault: goRest, show: wake,

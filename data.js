@@ -5,7 +5,7 @@
  * @typedef {{id:string, slot:Slot, on:boolean}} Place                    the order in the array is the order inside a slot
  * @typedef {{name:string, lat:number, lon:number}} City
  * @typedef {{id:string, kind:'web', url:string}|{id:string, kind:'ssh', host:string}} Server
- * @typedef {{rest:'glance'|'hidden', shortcut:string, sound:boolean, calendar:boolean, city:City|null, servers:Server[], places:Place[], recent:string[]}} Settings
+ * @typedef {{rest:'glance'|'hidden', shortcut:string, sound:boolean, calendar:boolean, city:City|null, servers:Server[], places:Place[], panelKeys:Object<string, string>, recent:string[]}} Settings   panelKeys: panel id to the keys that show or hide it, only for panels that have some
  * @typedef {{id:string, name:string, minutes:number, end:number, rung:boolean}} Timer     end: ms since 1970, so a reload changes nothing
  * @typedef {{id:string, name:string, phrases:string[], steps:Step[]}} Routine
  * @typedef {{id:string, type:string, must:boolean} & Object<string, string|number|boolean>} Step   fields by type: see steps.js. must: a failure ends the routine
@@ -46,12 +46,18 @@ function parsePlaces(x) {
   return [...out, ...known.values()];
 }
 const ACCEL = /^((Command|Control|Alt|Shift)\+){2,3}([A-Z0-9]|F\d{1,2}|Space|Up|Down|Left|Right)$/;
+/** No two panels share keys, and none has the main shortcut's. */
+function parsePanelKeys(x, main) {
+  const all = obj(x), used = [main], out = {};
+  for (const { id } of PLACES) { const k = text(all[id]); if (ACCEL.test(k) && !used.includes(k)) { used.push(k); out[id] = k; } }
+  return out;
+}
 
 /** @returns {Settings} */
 export function parseSettings(x) {
-  const s = obj(x);
+  const s = obj(x), shortcut = ACCEL.test(s.shortcut) ? s.shortcut : 'Alt+Shift+H';
   return {
-    rest: s.rest === 'hidden' ? 'hidden' : 'glance', shortcut: ACCEL.test(s.shortcut) ? s.shortcut : 'Alt+Shift+H',
+    rest: s.rest === 'hidden' ? 'hidden' : 'glance', shortcut, panelKeys: parsePanelKeys(s.panelKeys, shortcut),
     sound: s.sound !== false, calendar: s.calendar === true, city: parseCity(s.city),
     servers: list(s.servers).map(parseServer).filter(Boolean).slice(0, MOST_SERVERS), places: parsePlaces(s.places),
     recent: list(s.recent).filter((r) => typeof r === 'string').slice(0, 30),

@@ -3,6 +3,7 @@ import { SUPPORT, askAccess, copyText, el, installStrip, jsonFile, jxa, openDesk
 import { addPage } from './pages.js';
 import { parseApprovals, parseRoutines, parseSettings, parseTimers } from './data.js';
 import { createHold } from './hold.js';
+import { createKeys } from './keys.js';
 import { first, step, windowFor } from './layer.js';
 import { commandBar } from './bar.js';
 import { board } from './board.js';
@@ -14,7 +15,7 @@ import { askSheet, rope, routinesSheet } from './routinesview.js';
 import { createRunner, sleeper } from './runner.js';
 import { pretendDesk, sampleSettings, sampleTimers } from './sample.js';
 import { settingsSheet } from './settingsview.js';
-import { label } from './shortcut.js';
+import { fromKeys, label } from './shortcut.js';
 import { stoppable } from './programs.js';
 import { unapproved } from './steps.js';
 import { alarm, chime, createTimers, running } from './timers.js';
@@ -25,7 +26,7 @@ const WINDOW = { frame: false, transparent: true, alwaysOnTop: true, hasShadow: 
 const SHEETS = { settings: settingsSheet, routines: routinesSheet, ask: askSheet };
 const NAME = 'Overhang', RECENT = 20;
 
-let hold = null, files = null, sheet = null, wake = null, panicking = false, trayOn = false, trayShown = '', shortcutState = 'off', shortcutUsed = '', given = Promise.resolve(), backs = 0, handing = Promise.resolve();
+let hold = null, files = null, sheet = null, wake = null, panicking = false, trayOn = false, trayShown = '', drawDesk = null, given = Promise.resolve(), backs = 0, handing = Promise.resolve();
 const missed = []; // what went wrong while nothing was on the screen and notifications are off
 
 // Armed before anything else exists: whatever breaks from here on, clicks go through to the Mac again.
@@ -44,14 +45,19 @@ addEventListener('pagehide', () => hold?.leave());
 
 const app = {
   desk: null, live: false,        // live: the installed window on a Mac, set up. Otherwise the desk is a pretend one
-  layer: first(), settings: parseSettings(), routines: [], approvals: {}, apps: [], sample: null, ask: null, lastRoutine: null, recording: null, // recording: what the shortcut does while a new one is being chosen
+  layer: first(), settings: parseSettings(), routines: [], approvals: {}, apps: [], sample: null, ask: null, lastRoutine: null, recording: null, // recording: what every shortcut does while a new one is being chosen; it is given the keys that were pressed
   timers: createTimers({ onChange: timersChanged, onRing: ring }), poller: null, runner: null,
+  keys: createKeys({ // the preview has nothing to ask: there the page listens by itself
+    mac: { allowed: async () => !app.live || allowed('shortcuts'), register: async (k, press) => !app.live || app.desk.d.globalShortcut.register(k, press), unregister: async (k) => { if (app.live) await app.desk.d.globalShortcut.unregister(k); } },
+    saved: () => ({ main: app.settings.shortcut, ...app.settings.panelKeys }),
+    save(who, k) { if (who === 'main') { app.set({ shortcut: k }); drawDesk?.(); } else app.set({ panelKeys: Object.fromEntries(Object.entries({ ...app.settings.panelKeys, [who]: k }).filter(([, x]) => x)) }); },
+    name: ownerName, onPress: pressed }),
   send,
   time: () => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
   date: () => new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', ''),
   reading: (id) => app.poller?.reading(id) ?? { data: null, error: '', at: null },
   world: () => ({ routines: app.routines, apps: app.apps, timers: running(app.timers.all), running: app.runner?.run?.at === 'running' ? app.runner.run.routine.name : '', recent: app.settings.recent }),
-  set(patch) { app.settings = { ...app.settings, ...patch }; save('settings', app.settings); if (patch.places) panels.arrange(); panels.draw(); },
+  set(patch) { app.settings = { ...app.settings, ...patch }; save('settings', app.settings); if (patch.places) { panels.arrange(); sheet?.places?.(); } panels.draw(); },
   setRoutines(next) { app.routines = next; save('routines', next); bar.draw(); drawTray(); },
   theme(name) { setTheme(name); see(); },
   /** A line at the bottom of the screen. It cannot be clicked in a glance, so nothing important hides behind its button. */
@@ -83,29 +89,22 @@ const app = {
   },
   stopRoutine: () => app.runner.stop(),
   clearRun: () => app.runner.clear(),
-
-  shortcutProblem: () => ({ taken: 'Another app uses these keys. Pick different ones.', denied: 'Shortcuts are not allowed yet. Open Permissions below.' }[app.live ? shortcutState : ''] ?? ''),
-  /** Resolves '' or why not. The old keys work until the new ones do. */
-  async changeShortcut(keys) {
-    const old = shortcutUsed;
-    if (app.live && !(await useShortcut(keys))) return shortcutState === 'denied' ? app.shortcutProblem() : `Another app uses ${label(keys)}. ${old ? `${label(old)} still works.` : 'Pick different ones.'}`;
-    app.set({ shortcut: keys }); return '';
-  },
 };
 
 // ---------- the state, the window, the screen. The window always comes first.
 function send(event) {
   const was = app.layer, now = step(was, event); if (now === was) return;
   app.layer = now;
-  if (hold && was.at !== now.at) hold.apply(windowFor(now));
-  try { show(event, was, now); } catch (e) { panic(e); } // whoever called may swallow an error, and the screen would stay held
+  const placed = hold && was.at !== now.at ? hold.apply(windowFor(now)) : null;
+  try { show(event, was, now, placed); } catch (e) { panic(e); } // whoever called may swallow an error, and the screen would stay held
 }
-function show(event, was, now) {
+function show(event, was, now, placed) {
   if (was.at === 'hidden' && now.at !== 'hidden' && missed.length) app.notice(missed.splice(0).join(' '));
   see(event.type === 'blur');
   if (now.open !== was.open) drawSheet(now.open);
   if (now.at === 'active') { if (!now.open) bar.focus(); else if (was.at !== 'active') focusSheet(); }
   if (was.at === 'active' && now.at !== 'active' && ['toggle', 'escape', 'outside', 'hide'].includes(event.type)) given = giveBack();
+  if (event.type === 'peek') given = Promise.resolve(placed).then(giveBack); // a window that comes up after a shortcut takes the keyboard, and a glance may not have it
   if (now.at !== was.at) { drawTray(); tick(); setAlarm(); }
 }
 function see(keepLine = false) {
@@ -190,21 +189,26 @@ async function findApps() {
   app.apps = [...new Map(all.flat().reverse().map((a) => [a.name, a])).values()].sort((a, b) => a.name.localeCompare(b.name)); bar.draw();
 }
 
-// ---------- the ways in: shortcut and menu bar
-function pressed() {
-  if (app.recording && app.layer.at === 'active') { app.recording(); return; }
+// ---------- the ways in: shortcuts and menu bar
+function ownerName(who) { return PANELS[who]?.title ?? 'the command bar'; }
+/** who: 'main' or the panel these keys belong to. */
+function pressed(who, k) {
+  if (app.recording && app.layer.at === 'active') { app.recording(k); return; }
+  if (who !== 'main') { flip(who, k); return; }
   if (app.layer.at !== 'active') findApps();
   send({ type: 'toggle' });
 }
-/** Takes these keys and only then gives up the ones before. Resolves whether they work. */
-async function useShortcut(keys = app.settings.shortcut) {
-  const g = app.desk.d.globalShortcut, old = shortcutUsed;
-  if (!(await allowed('shortcuts'))) { shortcutState = 'denied'; return false; }
-  if (old === keys) return true;
-  if (!(await g.register(keys, pressed).catch(() => false))) { if (!old) shortcutState = 'taken'; return false; }
-  shortcutUsed = keys; shortcutState = 'on';
-  if (old) await g.unregister(old).catch((e) => console.warn('old shortcut:', e.message));
-  return true;
+/** A panel comes, or goes when it is there. With nothing on the screen it always comes. */
+function flip(id, k) {
+  const { at } = app.layer, { title, view } = PANELS[id], { places } = app.settings; if (at === 'setup') return;
+  const on = at === 'hidden' || !places.find((p) => p.id === id).on;
+  app.set({ places: places.map((p) => (p.id === id ? { ...p, on } : p)) }); send({ type: 'peek' });
+  if (!on) app.notice(`${title} is hidden. ${label(k)} brings it back.`);
+  else if (at !== 'active' && view(app, app.reading(id)).quiet) app.notice(`${title} is on. It appears once it has something to show.`); // a glance leaves out empty panels
+}
+/** Says whose saved keys another app has. */
+function tellTaken(lost) {
+  if (lost.length) app.trouble(`Another app has the keys for ${new Intl.ListFormat('en-GB').format(lost.map((who) => `${ownerName(who)} (${label(app.keys.of(who))})`))}. Pick others in Settings${trayOn ? ', from the menu bar' : ''}.`);
 }
 let picture;
 function drawTray() {
@@ -259,7 +263,9 @@ addEventListener('resize', () => panels.wire(app.layer.at === 'active' && !app.l
 // ---------- starting
 async function usePermissions() {
   trayOn = await allowed('menu-bar'); drawTray();
-  if (shortcutState === 'denied') await useShortcut();
+  if (!app.keys.waiting()) return;
+  const lost = await app.keys.claim(); if (app.keys.waiting()) return;
+  tellTaken(lost); if (app.layer.open === 'settings') app.reopen(); // it still says that they are not allowed
 }
 /** Full access and floating are needed, and one way to call it. */
 async function ready() { const p = await app.desk.d.permissions.state(); return p['full-access'] === 'granted' && p.overlay === 'granted' && (p.shortcuts === 'granted' || p['menu-bar'] === 'granted'); }
@@ -301,10 +307,10 @@ async function startOnMac() {
   await openFiles();
   app.layer = { ...app.layer, rest: app.settings.rest }; app.live = true;
   makeParts(); wake = alarm(desk, () => app.timers.tick()); panels.arrange(); findApps();
-  await useShortcut(); await usePermissions();
+  const lost = await app.keys.claim(); await usePermissions();
   send({ type: 'ready' });
-  if (!trayOn && shortcutState !== 'on') { send({ type: 'show', sheet: 'settings' }); app.notice('The shortcut does not work, so there is no way to call the command bar. Pick other keys or allow the menu bar icon.'); }
-  else if (shortcutState === 'taken') app.trouble(`${label(app.settings.shortcut)} is used by another app. Pick other keys in Settings, from the menu bar.`);
+  if (!trayOn && app.keys.problem('main')) { send({ type: 'show', sheet: 'settings' }); app.notice('The shortcut does not work, so there is no way to call the command bar. Pick other keys or allow the menu bar icon.'); }
+  else if (lost.length) tellTaken(lost);
   else if (!localStorage.getItem('seen')) { localStorage.setItem('seen', '1'); send({ type: 'show' }); }
   tick(); setInterval(tick, 1000);
 }
@@ -313,8 +319,12 @@ async function startPreview(install, line = '') {
   const { drawnDesk } = await import('./drawndesk.js');
   app.desk = pretendDesk(install); app.settings = sampleSettings(); app.routines = parseRoutines(undefined);
   makeParts(); app.timers.load(sampleTimers()); panels.arrange(); findApps();
-  $('desk').replaceChildren(drawnDesk(app)); $('desk').hidden = false;
-  addEventListener('keydown', (e) => { if (e.altKey && e.shiftKey && e.code === 'KeyH') { e.preventDefault(); send({ type: 'toggle' }); } });
+  drawDesk = () => $('desk').replaceChildren(drawnDesk(app)); drawDesk(); $('desk').hidden = false; await app.keys.claim();
+  const typing = (n) => n.matches?.('textarea,input:not([type=checkbox],[type=radio])') && !!n.value; // Option+Shift+W is also a character. An empty field, like the command bar as it opens, has nobody typing yet
+  addEventListener('keydown', (e) => {
+    if (e.repeat || e.isComposing || e.defaultPrevented || app.recording || typing(e.target)) return;
+    const { accel } = fromKeys(e); if (accel && app.keys.press(accel)) e.preventDefault();
+  });
   if (line) { $('strip').hidden = false; $('strip').textContent = line; } else installStrip($('strip'), app.desk, NAME);
   send({ type: 'ready' }); if (matchMedia('(min-width: 1001px)').matches) send({ type: 'show' });
   tick(); setInterval(tick, 1000);

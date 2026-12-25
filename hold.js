@@ -42,15 +42,17 @@ export function createHold({ win, screens, spare, hasFocus, onFit = () => {}, on
    * Every change to the window goes through here. macOS may answer late and out of order, and nothing can be asked back except the size.
    * So when two changes were under way together, or one was given up on, the window is set once more after the last answer, one change after another,
    * with more patience each time.
+   * The extra that hear() asks for is the only call with options. Given up on, it stops counting, so one that is never answered cannot keep a repair waiting;
+   * answered after all, it sets the window once more like any other. It never counts as the answer that letGo() looks for.
    */
   async function call(name, ...args) {
-    let over = false; const p = (async () => win[name](...args))();
+    let over = false; const extra = !!args[1], p = (async () => win[name](...args))();
     if (name === 'getBounds') return within(p, patience);
     if (under++) mixed = true;
-    const end = () => { over = true; under--; if (mixed) again(0); };
+    const end = () => { if (over) mixed = true; else { over = true; under--; } if (mixed) again(0); };
     p.then(end, end);
-    try { await within(p, patience * (1 + rounds)); if (name === 'setIgnoreMouseEvents') answered++; }
-    catch (e) { if (!over) mixed = true; throw e; }
+    try { await within(p, patience * (1 + rounds)); if (name === 'setIgnoreMouseEvents' && !extra) answered++; }
+    catch (e) { if (!over) { if (extra) end(); else mixed = true; } throw e; }
   }
   function again(ms) {
     setTimeout(() => { if (under || !mixed || rounds > 7) return; mixed = false; rounds++; at = null; shown = false; place(want); }, ms);
@@ -65,6 +67,11 @@ export function createHold({ win, screens, spare, hasFocus, onFit = () => {}, on
       if (answered !== before) return false; // the window answered a later call: that one decides now
     }
     return false;
+  }
+
+  /** Lets the page hear the pointer move while clicks still pass through, so that a card can fill under it. Without it cards only do not react: never a fault. */
+  async function hear() {
+    try { await call('setIgnoreMouseEvents', true, { forward: true }); } catch (e) { console.warn('window forward:', e?.message); }
   }
 
   function watch() {
@@ -109,7 +116,8 @@ export function createHold({ win, screens, spare, hasFocus, onFit = () => {}, on
       if (next.grab || !up || !at || covering !== next.cover) await fit(next.cover);
       if (late()) return;
       if (!up) { shown = true; await call('show'); }
-      if (late() || !next.grab) return;
+      if (late()) return;
+      if (!next.grab) { if (next.cover) hear(); return; } // last, and nobody waits for it: the window already is all that a glance needs
       await call('setIgnoreMouseEvents', false);
       if (late() && !want.grab) await letGo();
     } catch (e) {

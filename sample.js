@@ -52,5 +52,5 @@ export function pretendDesk(install) {
   };
   return { kind: 'web', install, mac: true, home: '/preview', d: { fs, childProcess: { spawn } } };
 }
-export const sampleSettings = () => parseSettings({ city: { name: 'Sofia, Bulgaria', lat: 42.7, lon: 23.32 }, servers: [{ id: 's1', kind: 'ssh', host: 'lab' }, { id: 's2', kind: 'web', url: 'https://example.org' }] });
+export const sampleSettings = () => parseSettings({ city: { name: 'Sofia, Bulgaria', lat: 42.7, lon: 23.32 }, servers: [{ id: 's1', kind: 'ssh', host: 'lab' }, { id: 's2', kind: 'web', url: 'https://example.org' }], panelKeys: { weather: 'Alt+Shift+W', servers: 'Alt+Shift+S' } });
 export const sampleTimers = () => [{ id: newId(), name: 'Физика', minutes: 50, end: Date.now() + 31 * 60_000 + 12_000, rung: false }];

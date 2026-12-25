@@ -3,10 +3,10 @@
 /**
  * @typedef {'tl'|'tc'|'tr'|'ml'|'mc'|'mr'|'bl'|'bc'|'br'} Slot          top, middle, bottom by left, centre, right
  * @typedef {{id:string, slot:Slot, on:boolean}} Place                    the order in the array is the order inside a slot
+ * @typedef {string} Folder                                             '~', '~/…' or '/…', where Git projects are looked for. Settings also has folders:Folder[]
  * @typedef {{name:string, lat:number, lon:number}} City
  * @typedef {{id:string, kind:'web', url:string}|{id:string, kind:'ssh', host:string}} Server
  * @typedef {{rest:'glance'|'hidden', shortcut:string, sound:boolean, calendar:boolean, city:City|null, servers:Server[], places:Place[], panelKeys:Object<string, string>, recent:string[]}} Settings   panelKeys: panel id to the keys that show or hide it, only for panels that have some
- * @typedef {string} Folder                                             '~', '~/…' or '/…', where Git projects are looked for. Settings also has folders:Folder[]
  * @typedef {{id:string, name:string, minutes:number, end:number, rung:boolean}} Timer     end: ms since 1970, so a reload changes nothing
  * @typedef {{id:string, name:string, phrases:string[], steps:Step[]}} Routine
  * @typedef {{id:string, type:string, must:boolean} & Object<string, string|number|boolean>} Step   fields by type: see steps.js. must: a failure ends the routine

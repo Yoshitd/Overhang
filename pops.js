@@ -1,6 +1,7 @@
 // Which cards come out by themselves. Pure: what needs the person, and for how long that may be in the way.
 
-const OLD = 10 * 60_000;
+/** After this long what was last said no longer tells how things are. */
+export const OLD = 10 * 60_000;
 /** An agent's card nobody has written to for ten minutes no longer says how things are. */
 export const isOld = (card, now = Date.now()) => now - Date.parse(card.at) > OLD;
 

@@ -3,7 +3,7 @@ import { el, jxa, run, when } from './kit.js';
 import { fromFile, ROOT, FOLDERS } from './pages.js';
 import { readCards } from './cards.js';
 import { JXA } from './mac.js';
-import { isOld } from './pops.js';
+import { isOld, OLD } from './pops.js';
 import { limited, pooled } from './programs.js';
 import { MOST_PROJECTS, readWork } from './work.js';
 import { button, iconButton, langOf, svg } from './ui.js';

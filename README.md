@@ -104,4 +104,6 @@ One rule shapes `hold.js`: whatever goes wrong, clicks must go through to your a
 
 ## Licence
 
-The fonts are under the SIL Open Font License, see [ds/fonts/LICENSES.txt](ds/fonts/LICENSES.txt). The code has no licence yet.
+Overhang is under the [MIT licence](LICENSE): use it and change it as you like, as long as you keep the copyright notice.
+
+The fonts are not covered by it. They are under the SIL Open Font License, see [ds/fonts/LICENSES.txt](ds/fonts/LICENSES.txt). The Matterhorn is drawn from a public-domain photo of about 1900, Library of Congress, LCCN 2001703299.

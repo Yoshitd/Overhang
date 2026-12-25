@@ -60,7 +60,7 @@ const app = {
   date: () => new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', ''),
   reading: (id) => app.poller?.reading(id) ?? { data: null, error: '', at: null },
   world: () => ({ routines: app.routines, apps: app.apps, timers: running(app.timers.all), running: app.runner?.run?.at === 'running' ? app.runner.run.routine.name : '', recent: app.settings.recent }),
-  set(patch) { app.settings = { ...app.settings, ...patch }; save('settings', app.settings); if (patch.places) { panels.arrange(); sheet?.places?.(); } panels.draw(); },
+  set(patch) { app.settings = { ...app.settings, ...patch }; save('settings', app.settings); if (patch.rest) drawDesk?.(); if (patch.places) { panels.arrange(); sheet?.places?.(); } panels.draw(); },
   setRoutines(next) { app.routines = next; save('routines', next); bar.draw(); drawTray(); },
   theme(name) { setTheme(name); see(); },
   /** A line at the bottom of the screen. It cannot be clicked while clicks pass through, so nothing important hides behind its button. */
@@ -269,7 +269,7 @@ const outside = (n) => !n.closest('.panel, #bar, .sheet, .k-toasts, button, a');
 let downOutside = false;
 layer.addEventListener('pointerdown', (e) => { downOutside = outside(e.target); });
 addEventListener('keydown', (e) => {
-  if (e.isComposing || app.layer.at !== 'active') return;
+  if (e.isComposing || !['active', 'out'].includes(app.layer.at)) return;
   if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); send({ type: 'escape' }); }
 });
 addEventListener('blur', () => { if (app.live) send({ type: 'blur' }); });

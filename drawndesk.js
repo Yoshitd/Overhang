@@ -19,5 +19,5 @@ export function drawnDesk(app) {
   menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { open(false); b.focus(); } });
   return el('div.d-all', { onclick: (e) => { if (!menu.contains(e.target) && !b.contains(e.target)) open(false); } },
     el('div.d-art', { 'aria-hidden': 'true' }, el('img.d-sun', { src: 'ds/art/sun-torn.svg', alt: '' }), el('img.d-peak', { src: 'ds/art/matterhorn.webp', alt: '' })),
-    win('two', 'Untitled 2'), win('one', 'Untitled 1'), el('div.d-top', {}, b, menu, el('span.ct-note', {}, `Point at the left edge to see the cards. ${label(app.settings.shortcut)} opens the command bar`)));
+    win('two', 'Untitled 2'), win('one', 'Untitled 1'), el('div.d-top', {}, b, menu, el('span.ct-note', {}, `${app.settings.rest === 'edge' ? 'Point at the left edge to see the cards. ' : ''}${label(app.settings.shortcut)} opens the command bar`)));
 }

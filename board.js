@@ -1,10 +1,10 @@
 // The panels on the screen: nine slots, or one column beside the strip at the edge. Dragging, moving with the arrow keys, and the rope of a running routine.
 import { el } from './kit.js';
+import { edgeStrip } from './strip.js';
 import { nudge, placeIn, SLOTS } from './data.js';
 import { PANELS } from './panels.js';
 import { hover } from './hover.js';
 import { countdown } from './readings.js';
-import { edgeStrip } from './strip.js';
 import { iconButton } from './ui.js';
 import { wires } from './wires.js';
 

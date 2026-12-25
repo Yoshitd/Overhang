@@ -2,6 +2,7 @@
 import { SUPPORT, askAccess, copyText, el, installStrip, jsonFile, jxa, openDesk, run, savedTheme, setIcon, setTheme, setupList, toast } from './kit.js';
 import { addPage } from './pages.js';
 import { parseApprovals, parseRoutines, parseSettings, parseTimers } from './data.js';
+import { createEdge, follow } from './edge.js';
 import { createHold } from './hold.js';
 import { createKeys } from './keys.js';
 import { first, step, windowFor } from './layer.js';
@@ -10,6 +11,7 @@ import { board } from './board.js';
 import { JXA } from './mac.js';
 import { PANELS, wanted } from './panels.js';
 import { createPoller } from './poller.js';
+import { alerts, createPops } from './pops.js';
 import { countdown, duration } from './readings.js';
 import { askSheet, rope, routinesSheet } from './routinesview.js';
 import { createRunner, sleeper } from './runner.js';
@@ -27,6 +29,7 @@ const SHEETS = { settings: settingsSheet, routines: routinesSheet, ask: askSheet
 const NAME = 'Overhang', RECENT = 20;
 
 let hold = null, files = null, sheet = null, wake = null, panicking = false, trayOn = false, trayShown = '', drawDesk = null, given = Promise.resolve(), backs = 0, handing = Promise.resolve();
+let origin = { x: 0, y: 0 }, pointer = null; // origin: where the page begins on the screen. pointer: where it is in the preview, which has nobody to ask
 const missed = []; // what went wrong while nothing was on the screen and notifications are off
 
 // Armed before anything else exists: whatever breaks from here on, clicks go through to the Mac again.
@@ -36,7 +39,7 @@ function panic(e) {
   if (panicking) return;
   panicking = true;
   try {
-    if (app.live && app.layer.at === 'active') { send({ type: 'fault' }); app.trouble(`Something went wrong, so ${NAME} let go of your screen: ${e?.message ?? e}`); }
+    if (app.live && ['active', 'out'].includes(app.layer.at)) { send({ type: 'fault' }); app.trouble(`Something went wrong, so ${NAME} let go of your screen: ${e?.message ?? e}`); }
   } finally { panicking = false; }
 }
 addEventListener('error', (e) => { if (!/^ResizeObserver loop/.test(e.message)) panic(e.error ?? e.message); });
@@ -60,7 +63,7 @@ const app = {
   set(patch) { app.settings = { ...app.settings, ...patch }; save('settings', app.settings); if (patch.places) { panels.arrange(); sheet?.places?.(); } panels.draw(); },
   setRoutines(next) { app.routines = next; save('routines', next); bar.draw(); drawTray(); },
   theme(name) { setTheme(name); see(); },
-  /** A line at the bottom of the screen. It cannot be clicked in a glance, so nothing important hides behind its button. */
+  /** A line at the bottom of the screen. It cannot be clicked while clicks pass through, so nothing important hides behind its button. */
   notice: (text, action) => toast(text, action, action ? 8000 : 5000),
   /** Something went wrong. With nothing on the screen macOS says it, or else we do at the next opening. */
   async trouble(text) { if (!app.live || app.layer.at !== 'hidden') app.notice(text); else if (!(await notify(text))) missed.push(text); },
@@ -100,18 +103,19 @@ function send(event) {
 }
 function show(event, was, now, placed) {
   if (was.at === 'hidden' && now.at !== 'hidden' && missed.length) app.notice(missed.splice(0).join(' '));
-  see(event.type === 'blur');
+  see(['blur', 'near', 'far'].includes(event.type)); // the line survives a look elsewhere
   if (now.open !== was.open) drawSheet(now.open);
   if (now.at === 'active') { if (!now.open) bar.focus(); else if (was.at !== 'active') focusSheet(); }
   if (was.at === 'active' && now.at !== 'active' && ['toggle', 'escape', 'outside', 'hide'].includes(event.type)) given = giveBack();
+  if (was.at === 'out' && now.at !== 'active' && document.hasFocus()) given = giveBack(); // a click on a card brought us forward
   if (event.type === 'peek') given = Promise.resolve(placed).then(giveBack); // a window that comes up after a shortcut takes the keyboard, and a glance may not have it
-  if (now.at !== was.at) { drawTray(); tick(); setAlarm(); }
+  if (now.at !== was.at) { follower.on(['edge', 'out'].includes(now.at)); follower.fresh(['near', 'far'].includes(event.type)); drawTray(); tick(); setAlarm(); }
 }
 function see(keepLine = false) {
   const { at, open } = app.layer, active = at === 'active', body = document.body.dataset;
   body.at = at; body.open = open ?? '';
   $('setup').hidden = at !== 'setup'; $('layer').hidden = at === 'setup' || at === 'hidden'; $('boot').hidden = true;
-  layer.inert = !active; $('cols').inert = !!open;
+  layer.inert = !active && at !== 'out'; $('cols').inert = active && !!open; panels.movable(active);
   if (!active) { app.recording?.(); if (keepLine) bar.pause(); else bar.clear(); }
   bar.draw();
   if (at !== 'setup') { panels.draw(); panels.wire(active && !open); }
@@ -167,7 +171,8 @@ function timersChanged(all) { save('timers', all); panels.draw('timers'); drawTr
 function setAlarm() { wake?.(app.layer.at === 'hidden' || document.hidden ? running(app.timers.all)[0]?.end ?? null : null); }
 function ring(t, late) {
   const text = `${t.name || 'Timer'} is done${late ? `, since ${new Date(t.end).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : ''}.`;
-  app.notice(text); notify(text); if (app.settings.sound) app.ring();
+  if (!popUp().has('timers')) app.notice(text); // its card says it
+  notify(text); if (app.settings.sound) app.ring();
 }
 const allowed = async (name) => (await app.desk.d.permissions.state(name)) === 'granted';
 /** Resolves whether macOS took it. */
@@ -198,13 +203,14 @@ function pressed(who, k) {
   if (app.layer.at !== 'active') findApps();
   send({ type: 'toggle' });
 }
-/** A panel comes, or goes when it is there. With nothing on the screen it always comes. */
+/** A panel comes, or goes when it is there. With nothing on the screen it always comes. At the edge its card pops out. */
 function flip(id, k) {
   const { at } = app.layer, { title, view } = PANELS[id], { places } = app.settings; if (at === 'setup') return;
   const on = at === 'hidden' || !places.find((p) => p.id === id).on;
   app.set({ places: places.map((p) => (p.id === id ? { ...p, on } : p)) }); send({ type: 'peek' });
+  if (on && app.layer.at === 'edge') { pops.pop(id, Date.now()); popUp(); }
   if (!on) app.notice(`${title} is hidden. ${label(k)} brings it back.`);
-  else if (at !== 'active' && view(app, app.reading(id)).quiet) app.notice(`${title} is on. It appears once it has something to show.`); // a glance leaves out empty panels
+  else if (at !== 'active' && view(app, app.reading(id)).quiet) app.notice(`${title} is on. It appears once it has something to show.`); // outside the command bar empty panels are left out
 }
 /** Says whose saved keys another app has. */
 function tellTaken(lost) {
@@ -225,10 +231,22 @@ function drawTray() {
 }
 
 // ---------- the clockwork
+const pops = createPops();
+/** Lets a card out that needs the person, at the edge. Everywhere else what is the matter counts as seen. Returns the panels whose card is out. */
+function popUp() {
+  const data = (id) => app.reading(id).data ?? [], on = (id) => app.settings.places.some((p) => p.id === id && p.on), now = Date.now();
+  const all = app.settings.pops ? alerts({ timers: app.timers.all, cards: data('cards'), servers: data('servers') }, now).filter((a) => on(a.id)) : [];
+  const out = app.layer.at === 'edge' ? pops.update(all, now) : pops.clear(all); panels.pop(out); return out;
+}
+/** The pointer comes to the edge and leaves the cards. */
+const follower = follow({
+  edge: createEdge({ onNear: () => send({ type: 'near' }), onFar: () => send({ type: 'far' }) }), inside: (p) => panels.touches(p), held: () => app.layer.at === 'out' && panels.held(),
+  async where() { if (!app.live) return pointer; const p = await app.desk.d.screen.getCursorScreenPoint(); return { x: p.x - origin.x, y: p.y - origin.y }; },
+});
 let checked = 0;
 function tick() {
-  app.timers.tick();
-  const seen = ['glance', 'active'].includes(app.layer.at) && !document.hidden;
+  app.timers.tick(); popUp();
+  const seen = !['setup', 'hidden'].includes(app.layer.at) && !document.hidden;
   if (seen) { app.poller?.tick(wanted(app.settings)); panels.tick(); }
   drawTray(); // by the clock, not by counting beats: a hidden page gets one a minute
   if (Date.now() - checked > 10_000) { checked = Date.now(); hold?.check(); }
@@ -240,7 +258,7 @@ layer.append(el('section.sheet', { id: 'sheet', role: 'dialog', hidden: true }),
 
 function makeParts() {
   app.poller = createPoller(Object.fromEntries(Object.entries(PANELS).filter(([, p]) => p.source).map(([id, { source }]) => [id, { ...source, read: (signal, before) => source.read({ desk: stoppable(app.desk, signal), settings: app.settings, signal }, before) }])),
-    (id) => { try { panels.draw(id === 'events' ? 'now' : id, true); } catch (e) { panic(e); } });
+    (id) => { try { panels.draw(id === 'events' ? 'now' : id, true); popUp(); } catch (e) { panic(e); } });
   app.runner = createRunner({ allowed: (s, text) => app.approvals[s.id] === text,
     context: (signal) => ({ desk: stoppable(app.desk, signal), apps: app.apps, kept: [], timer: (m, n) => app.timers.add(m, n), sleep: sleeper(signal) }),
     onChange(r) { panels.rope(r && rope(app, r)); if (r) sheet?.run?.(r); bar.draw(); drawTray(); } });
@@ -275,9 +293,9 @@ async function takeWindow() {
   if (reloading) return false;
   if (applied === 'next_open') throw new Error(`Close ${NAME} and open it once more, so that it can float over your windows.`);
   hold = createHold({ win: d.window, screens: d.screen, hasFocus: () => document.hasFocus(), spare: () => ({ x: screen.availLeft ?? 0, y: screen.availTop ?? 0, width: screen.availWidth, height: screen.availHeight }),
-    onFit(i) { // clicks pass through by now, so the page may become see-through
-      const clear = app.layer.at !== 'setup'; document.documentElement.toggleAttribute('data-clear', clear);
-      for (const [k, v] of Object.entries(i)) document.documentElement.style.setProperty(`--in-${k}`, `${v}px`);
+    onFit(insets, bounds, shape) { // clicks pass through by now, so the page may become see-through
+      origin = bounds; const clear = app.layer.at !== 'setup'; document.documentElement.toggleAttribute('data-clear', clear);
+      if (shape === 'screen') for (const [k, v] of Object.entries(insets)) document.documentElement.style.setProperty(`--in-${k}`, `${v}px`);
       requestAnimationFrame(() => panels.wire(app.layer.at === 'active' && !app.layer.open));
     },
     onFault: panic, onLost: () => send({ type: 'blur' }) });
@@ -289,12 +307,12 @@ function showSetup(message = '') {
   const start = el('button.ct-btn', { type: 'button', disabled: true, onclick: () => { start.disabled = true; startOnMac().catch(cannotStart); } }, `Start ${NAME}`), list = el('ul.k-steps'), p = app.desk.d.permissions;
   const ask = async (name) => { if ((await p.state(name)) === 'prompt') await askAccess(app.desk); else await p.manage(); if ((await p.state(name)) !== 'granted') throw new Error('It is still off. Press the button again to change that.'); };
   $('setup').replaceChildren(el('div.cover', { 'aria-hidden': 'true' }, el('img', { src: 'ds/art/sun-torn.svg', alt: '' }), el('img', { src: 'ds/art/matterhorn.webp', alt: '' }), el('img', { src: 'ds/art/climber-ink.svg', alt: '' })),
-    el('div.setup-body', {}, el('h1', {}, `Set Up ${NAME}`), message && el('p.trouble', { role: 'alert' }, message), el('p', {}, 'Panels lie over your screen and your clicks go through them. The shortcut lets you type, Escape gives the screen back.'), list), el('footer', {}, start));
+    el('div.setup-body', {}, el('h1', {}, `Set Up ${NAME}`), message && el('p.trouble', { role: 'alert' }, message), el('p', {}, 'A slim strip waits at the left edge of your screen, and your clicks go through it. Point at it and the cards slide out. The shortcut opens a command bar, Escape gives the screen back.'), list), el('footer', {}, start));
   setupList(list, [
     { id: 'access', title: 'Access To Your Mac', detail: 'To read battery, disk and Ledge, ask your servers, and open apps in a routine.', label: 'Allow', check: () => p.state('full-access').then((s) => s === 'granted'), act: () => ask('full-access') },
-    { id: 'overlay', title: 'Float Over Other Windows', detail: 'So that the panels stay on top, on every desktop.', label: 'Allow', check: () => p.state('overlay').then((s) => s === 'granted'), act: () => ask('overlay') },
+    { id: 'overlay', title: 'Float Over Other Windows', detail: 'So that the strip and the cards stay on top, on every desktop.', label: 'Allow', check: () => p.state('overlay').then((s) => s === 'granted'), act: () => ask('overlay') },
     { id: 'way', title: 'A Way To Call It', detail: `The shortcut ${label(app.settings.shortcut)}, or the icon in the menu bar. One of them is enough.`, label: 'Allow', check: async () => (await p.state('shortcuts')) === 'granted' || (await p.state('menu-bar')) === 'granted', act: () => ask('shortcuts') },
-    { id: 'notes', title: 'Notifications', detail: 'Optional. For a timer that ends while the panels are hidden.', label: 'Allow', optional: true, check: () => p.state('notifications').then((s) => s === 'granted'), act: () => ask('notifications') },
+    { id: 'notes', title: 'Notifications', detail: 'Optional. For a timer that ends while nothing is on the screen.', label: 'Allow', optional: true, check: () => p.state('notifications').then((s) => s === 'granted'), act: () => ask('notifications') },
   ], (all) => { start.disabled = !all; });
   see(); document.documentElement.removeAttribute('data-clear');
   if (hold) hold.apply(windowFor(app.layer));
@@ -317,7 +335,7 @@ async function startOnMac() {
 async function startPreview(install, line = '') {
   document.body.dataset.kind = 'web';
   const { drawnDesk } = await import('./drawndesk.js');
-  app.desk = pretendDesk(install); app.settings = sampleSettings(); app.routines = parseRoutines(undefined);
+  app.desk = pretendDesk(install); app.settings = sampleSettings(); app.layer = first(app.settings.rest); app.routines = parseRoutines(undefined);
   makeParts(); app.timers.load(sampleTimers()); panels.arrange(); findApps();
   drawDesk = () => $('desk').replaceChildren(drawnDesk(app)); drawDesk(); $('desk').hidden = false; await app.keys.claim();
   const typing = (n) => n.matches?.('textarea,input:not([type=checkbox],[type=radio])') && !!n.value; // Option+Shift+W is also a character. An empty field, like the command bar as it opens, has nobody typing yet
@@ -325,8 +343,10 @@ async function startPreview(install, line = '') {
     if (e.repeat || e.isComposing || e.defaultPrevented || app.recording || typing(e.target)) return;
     const { accel } = fromKeys(e); if (accel && app.keys.press(accel)) e.preventDefault();
   });
+  for (const type of ['pointermove', 'pointerdown']) addEventListener(type, (e) => { pointer = { x: e.clientX, y: e.clientY }; }, { passive: true });
+  document.documentElement.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') pointer = null; }); // a finger that was lifted still counts as being there
   if (line) { $('strip').hidden = false; $('strip').textContent = line; } else installStrip($('strip'), app.desk, NAME);
-  send({ type: 'ready' }); if (matchMedia('(min-width: 1001px)').matches) send({ type: 'show' });
+  send({ type: 'ready' });
   tick(); setInterval(tick, 1000);
 }
 

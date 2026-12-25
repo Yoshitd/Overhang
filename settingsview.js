@@ -80,12 +80,13 @@ export function settingsSheet(app) {
     const { title } = PANELS[id], keys = recorder(app, id, title); on[id] = toggle(title, is, (x) => place(id, { on: x }));
     return el('li', {}, on[id], select(`Where ${title} goes`, WHERE, slot, (to) => place(id, { slot: to })), el('div.keys', {}, keys.controls), keys.note);
   };
+  const pops = toggle('A card pops out when it needs you', s.pops, (x) => app.set({ pops: x })), popping = () => { pops.hidden = app.settings.rest !== 'edge'; }; popping();
   const node = el('div.settings', {},
     section('Opening', el('div', {}, el('div.setting', {}, el('span', {}, 'Shortcut'), main.controls), main.note),
-      el('div.setting.wide', {}, el('span', {}, 'When you let go of it'), choice('When you let go of it', { glance: 'Panels Stay', hidden: 'Nothing Stays' }, s.rest, (rest) => { app.set({ rest }); app.send({ type: 'rest', rest }); })),
-      hint('Panels that stay let every click through to what is below them.')),
+      el('div.setting.wide', {}, el('span', {}, 'When you let go of it'), choice('When you let go of it', { edge: 'Edge Strip', cards: 'Cards Stay', hidden: 'Nothing Stays' }, s.rest, (rest) => { app.set({ rest }); app.send({ type: 'rest', rest }); popping(); })),
+      hint('Edge Strip leaves a slim strip at the left edge: point at it and the cards slide out. Cards Stay leaves every card at its place, and clicks go through them. Nothing Stays leaves the screen empty.'), pops),
     section('Panels', el('ul.rows', {}, s.places.map(row)),
-      button('Put Them Back', () => { app.set({ places: PLACES }); app.reopen(); }), hint('The keys of a panel show or hide it from any app. You can also drag a panel by its title, or move it with the arrow keys.')),
+      button('Put Them Back', () => { app.set({ places: PLACES }); app.reopen(); }), hint('The keys of a panel show or hide it from any app. With the command bar open you can also drag a panel by its title, or move it with the arrow keys. The strip has the same order, left side first.')),
     section('Calendar', toggle("Today's events in Now", s.calendar, (calendar) => { app.set({ calendar }); app.poller.refresh('events', true); }), hint('macOS asks once whether Overhang may read Calendar. An event that repeats shows only on the day it was first made for.')),
     weather(app), servers(app),
     section('Timers', toggle('Sound when a timer ends', s.sound, (sound) => app.set({ sound })), button('Play It', () => app.ring())),

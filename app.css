@@ -4,7 +4,7 @@ html[data-clear]{background:transparent!important}html[data-clear] body.ct{backg
 #stage{position:relative;flex:1;min-height:0;overflow:hidden}
 #boot{height:100%;display:grid;place-items:center}
 #layer{--edge:18px;position:absolute;inset:0;overflow:hidden}
-body[data-kind=app]:not([data-at=active]) #layer,body[data-at=glance] #layer{pointer-events:none}
+body:not([data-at=active]) #layer{pointer-events:none}
 body[data-at=active] #layer{background:color-mix(in srgb,var(--shadow-ink) 62%,transparent);box-shadow:inset 0 0 0 3px var(--accent)}
 [data-theme=paper][data-at=active] #layer{background:color-mix(in srgb,var(--shadow-ink) 48%,transparent)}
 
@@ -27,6 +27,7 @@ body[data-at=active][data-open=""] #bar{visibility:visible}
 .panel{background:var(--surface);color:var(--ink);border:2px solid var(--line);border-radius:var(--radius-sharp);box-shadow:4px 4px 0 var(--shadow-ink);padding:10px 14px 12px;font-size:15px;line-height:1.4;flex:none}
 .panel.ct-panel--raised{background:var(--scrap);border-color:var(--on-scrap);color:var(--on-scrap);box-shadow:4px 4px 0 var(--shadow-ink)}
 [data-theme=paper] .panel.ct-panel--raised{box-shadow:6px 6px 0 var(--shadow-ink)}
+.panel[data-lit]{border-color:var(--ink)}
 .panel[data-tone=needs-you]{border-color:var(--accent);box-shadow:4px 4px 0 var(--accent)}
 .panel[data-tone=problem]{border-color:var(--danger-text)}
 .panel[data-held]{z-index:5;pointer-events:none;opacity:.95}
@@ -34,7 +35,7 @@ body:not([data-at=active]) .panel[data-quiet=true]{display:none}
 .panel>header{display:flex;align-items:center;gap:6px;min-height:26px;margin-bottom:4px}
 .panel h2{font:600 14px/1.3 var(--font-mono);color:var(--ink-muted)}
 .grip{all:unset;flex:1;border-radius:2px;cursor:grab;touch-action:none}.ct .grip:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
-.panel>header .k-icon{width:28px;height:28px;margin:-2px -6px -2px 0;visibility:hidden}body[data-at=active] .panel>header .k-icon{visibility:visible}
+.panel>header .k-icon{width:28px;height:28px;margin:-2px -6px -2px 0;visibility:hidden}body:is([data-at=out],[data-at=active]) .panel>header .k-icon{visibility:visible}
 .ct .panel .k-icon:hover{background:var(--bg)}.ct .ct-panel--raised .k-icon:hover{background:var(--accent-deep)}
 .panel ul{list-style:none;margin:0;padding:0}
 .val{font:600 14px/1.45 var(--font-mono);font-variant-numeric:tabular-nums}
@@ -51,7 +52,7 @@ body:not([data-at=active]) .panel[data-quiet=true]{display:none}
 
 .timers li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;column-gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}.timers li:last-child{border:0;padding-bottom:0}
 .t-name{font-weight:600;margin:0 -3px;padding:0 3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.t-left{font:700 28px/1.05 var(--font-display);font-variant-numeric:tabular-nums;grid-row:span 2;align-self:center}
-.timers .ct-note{grid-row:2}.timers .k-icon{grid-row:1/3;grid-column:3}body:not([data-at=active]) .timers .k-icon{display:none}
+.timers .ct-note{grid-row:2}.timers .k-icon{grid-row:1/3;grid-column:3}body:not([data-at=out],[data-at=active]) .timers .k-icon{display:none}
 .timers [data-rung] .t-left{color:var(--accent-text)}
 
 .line{display:grid;grid-template-columns:1fr auto;gap:0 12px;padding:4px 0}.line .meter{grid-column:1/-1}
@@ -89,7 +90,7 @@ body[data-at=active] .slot[data-slot=bc]{padding-bottom:36px}
 
 /* the rope of a running routine */
 .panel.run{width:380px}.run>header{gap:12px}.run h2{font:700 20px/1.2 var(--font-display);color:var(--ink)}.run>header .ct-note{margin-right:auto}
-.run .ct-btn,.run .k-icon{visibility:hidden}body[data-at=active] .run :is(.ct-btn,.k-icon){visibility:visible}
+.run .ct-btn,.run .k-icon{visibility:hidden}body:is([data-at=out],[data-at=active]) .run :is(.ct-btn,.k-icon){visibility:visible}
 .rope{list-style:none;margin:6px -4px 0;padding:0 4px;max-height:36vh;overflow:auto}
 .rope li{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;padding:5px 0 5px 28px;overflow-wrap:anywhere}
 .rope li::before{content:"";position:absolute;left:9px;top:0;bottom:0;border-left:2px dashed var(--line)}.rope li:first-child::before{top:14px}.rope li:last-child::before{bottom:calc(100% - 14px)}.rope li:only-child::before{display:none}
@@ -100,14 +101,14 @@ body[data-at=active] .slot[data-slot=bc]{padding-bottom:36px}
 .rope [data-state=failed] .ct-note{color:var(--danger-text);grid-column:1/-1}.rope [data-state=skipped] .ct-note{grid-column:1/-1}.rope [data-state=running]{font-weight:600}
 @keyframes climb{from{scale:1}to{scale:1.35}}
 
-/* A card is clear until the pointer (data-lit, from hover.js), the keyboard or a drag is on it; filled, it is all of the above. Without a pointer that hovers it stays filled.
+/* At a glance and under the command bar a card is clear until the pointer (data-lit, from hover.js), the keyboard or a drag is on it; filled, it is all of the above. Without a pointer that hovers it stays filled.
    Clear, its words and marks lie bare on whatever is below, a white page or a black terminal, so each has a hard edge in the theme's own ground. Paint only: no size changes. */
-@media(hover:hover){#cols .panel:not([data-lit],[data-held],:has(:focus-visible)){
+@media(hover:hover){body:is([data-at=glance],[data-at=active]) #cols .panel:not([data-lit],[data-held],:has(:focus-visible)){
   --ink:inherit;--line:inherit;--surface:inherit;--accent-text:inherit;--accent-deep:inherit;--ink-muted:var(--ink); /* the paper card gives its own colours back */
-  background:none;border-color:transparent;box-shadow:none;color:var(--ink);
+  background:none;border-color:transparent;box-shadow:none;outline:1px solid var(--line);outline-offset:-1px;color:var(--ink);
   text-shadow:1px 0 var(--bg),-1px 0 var(--bg),0 1px var(--bg),0 -1px var(--bg),2px 0 var(--bg),-2px 0 var(--bg),0 2px var(--bg),0 -2px var(--bg),1.5px 1.5px var(--bg),-1.5px 1.5px var(--bg),1.5px -1.5px var(--bg),-1.5px -1.5px var(--bg);
   [data-at=active] &{border-color:var(--line)}&[data-tone=needs-you]{border-color:var(--accent)}&[data-tone=problem]{border-color:var(--danger-text)}
-  [data-at=active] &,&:is([data-tone=needs-you],[data-tone=problem]){box-shadow:0 0 0 1px var(--bg),inset 0 0 0 1px var(--bg)}
+  [data-at=active] &,&:is([data-tone=needs-you],[data-tone=problem]){outline:none;box-shadow:0 0 0 1px var(--bg),inset 0 0 0 1px var(--bg)}
   .trouble{color:var(--danger-text)}
   .meter,.ct-btn,.none kbd,.rope li::before{background:var(--bg)}.flag{text-shadow:none}
   .meter,.ct-btn,.none kbd,.flag,.hosts li::before,.rope li::before,.rope li::after{box-shadow:0 0 0 2px var(--bg)}.hosts [data-tone=bad]::before{box-shadow:0 0 0 4px var(--bg)}
@@ -147,6 +148,21 @@ body:not([data-at=active]) .sheet{visibility:hidden}
 .ask{display:grid;gap:14px;padding:18px 0 22px}.ask pre{margin:0;padding:12px 14px;border:1.5px solid var(--line);background:var(--surface);font:400 14px/1.5 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;direction:ltr;unicode-bidi:bidi-override}
 .ask .mark{color:var(--accent-text);font-weight:600}.ask .alike{background:var(--accent);color:var(--on-accent);font-weight:600}.ask .end{margin-top:4px;font:400 14px/1.5 var(--font-mono);color:var(--ink-muted)}
 .sheet>footer{padding:12px 22px 16px;border-top:1.5px solid var(--line);display:grid;gap:8px}
+
+/* The edge: a strip, and beside it the cards in one column, solid. Only cards that popped out are there until the pointer comes.
+   They keep their places meanwhile, so a card does not move away from the pointer that goes to it. */
+#edge{display:none;position:absolute;z-index:1;left:var(--in-left,0px);top:var(--in-top,0px);bottom:var(--in-bottom,0px);width:64px;height:fit-content;max-height:calc(100% - var(--in-top,0px) - var(--in-bottom,0px));margin:auto 0;padding:0;list-style:none;overflow:hidden auto;scrollbar-width:none;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-left:0;border-radius:0 var(--radius-sharp) var(--radius-sharp) 0;box-shadow:4px 4px 0 var(--shadow-ink)}
+#edge li{position:relative;display:grid;justify-items:center;gap:3px;padding:8px 0 7px;font:600 14px/1.2 var(--font-mono);font-variant-numeric:tabular-nums;white-space:nowrap}#edge li+li{border-top:1px solid var(--line)}
+#edge [data-tone=needs-you]{background:var(--accent);color:var(--on-accent)}#edge [data-tone=problem]{background:var(--danger);color:var(--on-second)}#edge [data-tone=problem]::after{content:"!"/"";position:absolute;right:8px;top:5px;font-size:18px;line-height:1}
+body:is([data-at=edge],[data-at=out]) #edge{display:block}
+body:is([data-at=edge],[data-at=out]) #cols{position:absolute;inset:var(--in-top,0px) auto var(--in-bottom,0px) calc(var(--in-left,0px) + 64px);width:336px;display:flex;flex-direction:column;justify-content:safe center;gap:14px;padding:14px 18px 18px 14px;overflow:hidden auto;scroll-padding:14px 0 18px}
+body:is([data-at=edge],[data-at=out]) :is(.col,.slot){display:contents}body:is([data-at=edge],[data-at=out]) #bar{display:none}
+body:is([data-at=edge],[data-at=out]) #cols .panel{flex:none;width:304px;max-width:none;margin:0;translate:-336px 0;visibility:hidden;transition:translate .16s steps(4),visibility 0s .16s}
+body[data-at=out] #cols .panel,body[data-at=edge] #cols .panel:is([data-popped],.run){translate:0 0;visibility:visible;transition-delay:0s}
+body[data-at=out] :is(#edge,#cols){pointer-events:auto}body[data-at=edge] #cols{overflow:hidden}
+body[data-at=out] .k-toasts{inset:auto auto calc(var(--in-bottom,0px) + 14px) calc(var(--in-left,0px) + 14px);translate:0 0;max-width:372px}
+/* The window is as wide as that while the cards are out (COLUMN in hold.js), and lies between the menu bar and the Dock. Told by its width, so the strip stays where it is in the very frame the size changes. */
+@media(max-width:500px){body[data-kind=app]{--in-top:0px;--in-right:0px;--in-bottom:0px;--in-left:0px}}
 
 /* setup: an ordinary, solid window */
 #setup{height:100%;display:flex;flex-direction:column;background:var(--bg);border:2px solid var(--line)}
